@@ -16,3 +16,7 @@ apps/web/dist/
 ccusage-main/
 rtk-develop/
 serena-main/
+
+# nightly performance run scratch (scripts/nightly.mjs)
+.perf-work/
+.perf/
