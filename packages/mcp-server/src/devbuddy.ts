@@ -46,6 +46,18 @@ export function locateJar(env: NodeJS.ProcessEnv = process.env, extraCandidates:
   return null;
 }
 
+/**
+ * Creates <repo>/.perf (and a sub folder) with a .gitignore of "*", so the folder never shows in
+ * `git status`: DevBuddy refuses to prove from a folder with uncommitted changes.
+ */
+export function ensurePerfDir(repoPath: string, sub?: string): string {
+  const root = path.join(repoPath, PERF_DIR);
+  fs.mkdirSync(sub ? path.join(root, sub) : root, { recursive: true });
+  const gi = path.join(root, ".gitignore");
+  if (!fs.existsSync(gi)) fs.writeFileSync(gi, "# CTX//COMPILE + DevBuddy run data; never committed\n*\n", "utf-8");
+  return sub ? path.join(root, sub) : root;
+}
+
 // ---------- approval ----------
 
 export interface Approval {
@@ -92,7 +104,7 @@ export async function writeApproval(repoPath: string, endpoints: string[], hours
     expiresAt: new Date(now.getTime() + hours * 3600_000).toISOString(),
     createdAt: now.toISOString(),
   };
-  await fsp.mkdir(path.join(repoPath, PERF_DIR), { recursive: true });
+  ensurePerfDir(repoPath);
   await fsp.writeFile(path.join(repoPath, APPROVAL_FILE), JSON.stringify(a, null, 2) + "\n", "utf-8");
   return a;
 }
@@ -130,8 +142,12 @@ export interface ProveInput {
   baseUrl: string;
   appStart: string;
   appReadyPath?: string;
+  /** Wait for this text in the app's log before using it (e.g. a "data seeded" line). */
+  appReadyLog?: string;
   testCmd?: string;
   targetP95Ms?: number;
+  /** A JSON request body file for the page (POST/PUT), relative to repoPath or absolute. */
+  bodyFile?: string;
 }
 
 const REF = /^[A-Za-z0-9._\/-]{1,200}$/;
@@ -153,8 +169,10 @@ export function proveArgs(jar: string, input: ProveInput): string[] {
     "--app-start", input.appStart,
   ];
   if (input.appReadyPath) args.push("--app-ready-path", input.appReadyPath);
+  if (input.appReadyLog) args.push("--app-ready-log", input.appReadyLog);
   if (input.testCmd) args.push("--test-cmd", input.testCmd);
   if (input.targetP95Ms !== undefined) args.push("--target-p95-ms", String(Math.round(input.targetP95Ms)));
+  if (input.bodyFile) args.push("--body-file", path.resolve(input.repoPath, input.bodyFile));
   return args;
 }
 
@@ -215,8 +233,7 @@ export class JobManager {
     args: string[],
     after?: (job: Job) => Promise<void>
   ): Job {
-    const evidenceDir = path.join(repoPath, EVIDENCE_DIR);
-    fs.mkdirSync(evidenceDir, { recursive: true });
+    const evidenceDir = ensurePerfDir(repoPath, "evidence");
     const job: Job = {
       id: this.newId(kind),
       kind,
@@ -230,7 +247,7 @@ export class JobManager {
     this.jobs.set(job.id, job);
     const before = new Set(safeList(evidenceDir));
 
-    const env = { ...process.env, DEVBUDDY_EVIDENCE_DIR: evidenceDir };
+    const env = { ...devbuddyEnv(process.env), DEVBUDDY_EVIDENCE_DIR: evidenceDir };
     let child: ChildProcess;
     try {
       child = this.spawnFn(this.javaCmd, args, { cwd: repoPath, env });
@@ -273,6 +290,22 @@ export class JobManager {
 }
 
 /**
+ * The environment DevBuddy gets. Drops git's counted config variables (GIT_CONFIG_COUNT with
+ * GIT_CONFIG_KEY_n / GIT_CONFIG_VALUE_n, set by some CI and cloud runners): DevBuddy hides every
+ * variable whose name contains "KEY" from its child processes but keeps the count, and git then
+ * refuses to run ("missing config key GIT_CONFIG_KEY_0"), so proofs fail with "not in a git
+ * repository". DevBuddy only runs local git commands (worktree, status), which need none of them.
+ */
+export function devbuddyEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const out: NodeJS.ProcessEnv = {};
+  for (const [k, v] of Object.entries(env)) {
+    if (/^GIT_CONFIG_(COUNT|KEY_\d+|VALUE_\d+)$/i.test(k)) continue;
+    out[k] = v;
+  }
+  return out;
+}
+
+/**
  * DevBuddy's exit codes: `test` 0 = the test ran (whatever the answer); `chat --prove` 0 = PROVEN,
  * 7 = ran but not PROVEN (that is still a finished proof, with a packet). Anything else = failed.
  */
@@ -294,8 +327,7 @@ function safeList(dir: string): string[] {
 export async function writeDiagnosisPackets(repoPath: string, reportDir: string, runId: string, now = new Date()): Promise<string[]> {
   const raw = await fsp.readFile(path.join(reportDir, "report.json"), "utf-8");
   const packets = packetsFromRateReport(JSON.parse(raw), { runId, createdAt: now.toISOString() });
-  const dir = path.join(repoPath, EVIDENCE_DIR);
-  await fsp.mkdir(dir, { recursive: true });
+  const dir = ensurePerfDir(repoPath, "evidence");
   const out: string[] = [];
   for (const p of packets) {
     const name = `${runId}-${slug(`${p.endpoint.method} ${p.endpoint.path}`)}.json`;
@@ -343,4 +375,33 @@ export async function readEvidence(
   }
   entries.sort((a, b) => b.packet.createdAt.localeCompare(a.packet.createdAt));
   return { entries, skipped };
+}
+
+/**
+ * Plain warnings about a packet that make its numbers meaningless, e.g. most requests failed
+ * (a missing request body gives 4xx answers that are fast and all "the same").
+ */
+export function packetWarnings(p: EvidencePacket): string[] {
+  const out: string[] = [];
+  let req = 0;
+  let err = 0;
+  for (const l of p.levels ?? []) {
+    req += l.requests ?? 0;
+    err += l.errors ?? 0;
+  }
+  if (req > 0 && err / req > 0.5) {
+    const cls = Object.entries(
+      (p.levels ?? []).reduce<Record<string, number>>((acc, l) => {
+        for (const [k, v] of Object.entries(l.errorsByClass ?? {})) acc[k] = (acc[k] ?? 0) + v;
+        return acc;
+      }, {})
+    )
+      .map(([k, v]) => `${v} ${k}`)
+      .join(", ");
+    out.push(
+      `${Math.round((err / req) * 100)}% of requests failed${cls ? ` (${cls})` : ""}; the latency numbers measure errors, not the page. ` +
+        "Check the request body (prove_fix `body`), auth and sample ids, then run again."
+    );
+  }
+  return out;
 }

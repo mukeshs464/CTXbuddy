@@ -15,6 +15,7 @@ import {
   correctnessLines,
   DEMO_PACKETS,
   endpointRows,
+  failureShare,
   loadCloud,
   loadLocal,
   pageOf,
@@ -62,6 +63,16 @@ function VerdictBadge({ v }: { v: Verdict }) {
   );
 }
 
+function FailureWarning({ p }: { p: PerfPacket }) {
+  const f = failureShare(p);
+  if (f === undefined || f <= 0.5) return null;
+  return (
+    <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-2 text-xs text-amber-100">
+      {Math.round(f * 100)}% of requests failed, so these latencies measure errors, not the page. Check the request body, auth and sample ids.
+    </div>
+  );
+}
+
 function ProofCard({ p }: { p: PerfPacket }) {
   const v = p.verdict;
   const broke = correctnessLines(p);
@@ -96,6 +107,7 @@ function ProofCard({ p }: { p: PerfPacket }) {
           </div>
         </div>
       )}
+      <FailureWarning p={p} />
       {speedup && <div className="text-xs text-emerald-300">{speedup}</div>}
 
       <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
@@ -131,6 +143,7 @@ function DiagnosisDetail({ p }: { p: PerfPacket }) {
   const maxCount = Math.max(1, ...steps.map((s) => s.count ?? 0));
   return (
     <div className="space-y-3">
+      <FailureWarning p={p} />
       {p.suspectedCause?.text && (
         <p className="text-sm text-zinc-300">
           <span className="font-semibold text-zinc-100">{p.suspectedCause.rule ? `${p.suspectedCause.rule}: ` : ""}</span>

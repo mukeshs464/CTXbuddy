@@ -9,9 +9,11 @@ import type { ChildProcess } from "node:child_process";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import {
   checkApproval,
+  devbuddyEnv,
   diagnoseArgs,
   EVIDENCE_DIR,
   finishedState,
+  packetWarnings,
   JobManager,
   pageMatches,
   proveArgs,
@@ -87,6 +89,14 @@ describe("approval", () => {
     });
   });
 
+  it("keeps .perf out of git status so DevBuddy still sees a clean folder", async () => {
+    await withTempDir(async (dir) => {
+      await writeApproval(dir, ["*"], 1);
+      const gi = await fs.readFile(path.join(dir, ".perf", ".gitignore"), "utf-8");
+      assert.match(gi, /^\*$/m);
+    });
+  });
+
   it("rejects empty endpoint lists and long approvals", async () => {
     await withTempDir(async (dir) => {
       await assert.rejects(() => writeApproval(dir, [], 1));
@@ -109,9 +119,19 @@ describe("DevBuddy command lines", () => {
     });
     assert.deepEqual(a.slice(0, 7), ["-jar", "/j.jar", "chat", "--prove", "fix/batch-query", "--page", "POST /checkout"]);
     assert.ok(a.includes("--test-cmd"));
+    assert.ok(!a.includes("--body-file"));
+    const withLog = proveArgs("/j.jar", { repoPath: "/r", ref: "fix/a", page: "GET /", graph: "g.rl", baseUrl: "http://localhost", appStart: "x", appReadyLog: "demo data:" });
+    assert.equal(withLog[withLog.indexOf("--app-ready-log") + 1], "demo data:");
+    const withBody = proveArgs("/j.jar", { repoPath: "/repo", ref: "fix/a", page: "POST /checkout", graph: "g.rl", baseUrl: "http://localhost", appStart: "x", bodyFile: ".perf/bodies/1.json" });
+    assert.equal(withBody[withBody.indexOf("--body-file") + 1], path.resolve("/repo/.perf/bodies/1.json"));
     assert.ok(!a.join(" ").includes("GOOGLE_API_KEY"));
     assert.throws(() => proveArgs("/j.jar", { repoPath: "/r", ref: "--evil", page: "GET /", graph: "g.rl", baseUrl: "http://localhost", appStart: "x" }));
     assert.throws(() => proveArgs("/j.jar", { repoPath: "/r", ref: "a b", page: "GET /", graph: "g.rl", baseUrl: "http://localhost", appStart: "x" }));
+  });
+
+  it("drops git's counted config variables, which DevBuddy's key filter would break", () => {
+    const e = devbuddyEnv({ PATH: "/bin", GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "http.proxy", GIT_CONFIG_VALUE_0: "x", GIT_DIR_X: "y" });
+    assert.deepEqual(e, { PATH: "/bin", GIT_DIR_X: "y" });
   });
 
   it("treats a finished but not-PROVEN proof (exit 7) as done", () => {
@@ -154,6 +174,16 @@ describe("jobs", () => {
       assert.equal(entries[0].packet.kind, "diagnosis");
       assert.equal(entries[0].packet.levels?.[0].p95Ms, 812);
     });
+  });
+});
+
+describe("packet warnings", () => {
+  it("flags a run where most requests failed, and stays quiet otherwise", () => {
+    const base = { schemaVersion: "1" as const, kind: "proof" as const, runId: "r", createdAt: "2026-12-17T00:00:00Z", endpoint: { method: "POST", path: "/checkout" } };
+    const bad = packetWarnings({ ...base, levels: [{ users: 10, requests: 100, errors: 100, errorsByClass: { "4xx": 100 } }] });
+    assert.equal(bad.length, 1);
+    assert.match(bad[0], /100% of requests failed \(100 4xx\)/);
+    assert.deepEqual(packetWarnings({ ...base, levels: [{ users: 10, requests: 100, errors: 2 }] }), []);
   });
 });
 

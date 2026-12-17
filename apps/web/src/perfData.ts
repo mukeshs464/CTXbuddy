@@ -19,6 +19,7 @@ export interface PerfLevel {
   p95Ms?: number;
   p99Ms?: number;
   errors?: number;
+  errorsByClass?: Record<string, number>;
 }
 
 export interface PerfPacket {
@@ -155,6 +156,17 @@ export function endpointRows(packets: PerfPacket[]): EndpointRow[] {
     const sb = b.diagnosis ? rank[severity(b.diagnosis)] : 2;
     return sa - sb || a.page.localeCompare(b.page);
   });
+}
+
+/** Share of requests that failed across all levels, or undefined when unknown. */
+export function failureShare(p: PerfPacket): number | undefined {
+  let req = 0;
+  let err = 0;
+  for (const l of p.levels ?? []) {
+    req += l.requests ?? 0;
+    err += l.errors ?? 0;
+  }
+  return req > 0 ? err / req : undefined;
 }
 
 /** What went wrong in the answers, as short lines (for BROKE SOMETHING). */

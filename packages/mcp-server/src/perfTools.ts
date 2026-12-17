@@ -1,14 +1,15 @@
+import fs from "node:fs";
 import path from "node:path";
-import fsp from "node:fs/promises";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import {
   checkApproval,
   diagnoseArgs,
+  ensurePerfDir,
   JobManager,
   locateJar,
   normalizePage,
-  PERF_DIR,
+  packetWarnings,
   proveArgs,
   readEvidence,
   writeDiagnosisPackets,
@@ -54,8 +55,7 @@ export function registerPerfTools(server: McpServer, jobs = new JobManager(), ja
       const refusal = await diagnoseApproval(repoPath);
       if (refusal) return text(refusal, true);
       const runId = `diag-${new Date().toISOString().replace(/[-:]/g, "").replace(/\..*$/, "")}`;
-      const reportDir = path.join(repoPath, PERF_DIR, "reports", runId);
-      await fsp.mkdir(reportDir, { recursive: true });
+      const reportDir = ensurePerfDir(repoPath, path.join("reports", runId));
       const job = jobs.start("diagnose", repoPath, `diagnose ${configPath}`, diagnoseArgs(jar, { repoPath, configPath }, reportDir), async (j) => {
         if (j.exitCode === 0) j.evidence.push(...(await writeDiagnosisPackets(repoPath, reportDir, runId)));
       });
@@ -74,8 +74,13 @@ export function registerPerfTools(server: McpServer, jobs = new JobManager(), ja
       baseUrl: z.string().describe("Where the app answers, like http://localhost:8080"),
       appStart: z.string().describe("Command that starts the app (DevBuddy runs it in each worktree)"),
       appReadyPath: z.string().optional().describe("Health path to wait for, like /actuator/health"),
+      appReadyLog: z
+        .string()
+        .optional()
+        .describe("Text in the app's log that means it is really ready (use it when the app answers before its data is loaded)"),
       testCmd: z.string().optional().describe("Test command run before and after, like ./mvnw -q test"),
       targetP95Ms: z.number().positive().optional().describe("p95 goal in ms"),
+      body: z.string().optional().describe('JSON request body for POST/PUT pages, like {"cartId":1}'),
     },
     async (input) => {
       const jar = jarFinder();
@@ -85,9 +90,19 @@ export function registerPerfTools(server: McpServer, jobs = new JobManager(), ja
       }
       const refusal = await checkApproval(input.repoPath, [input.endpoint]);
       if (refusal) return text(refusal, true);
+      let bodyFile: string | undefined;
+      if (input.body !== undefined) {
+        try {
+          JSON.parse(input.body);
+        } catch {
+          return text("body must be valid JSON", true);
+        }
+        bodyFile = path.join(ensurePerfDir(input.repoPath, "bodies"), `${Date.now()}.json`);
+        fs.writeFileSync(bodyFile, input.body, "utf-8");
+      }
       let args: string[];
       try {
-        args = proveArgs(jar, { ...input, page: input.endpoint });
+        args = proveArgs(jar, { ...input, page: input.endpoint, bodyFile });
       } catch (e) {
         return text((e as Error).message, true);
       }
@@ -110,7 +125,10 @@ export function registerPerfTools(server: McpServer, jobs = new JobManager(), ja
       const view: Record<string, unknown> = jobView(job, tail ?? 40);
       if (job.state !== "running" && job.evidence.length) {
         const { entries } = await readEvidence(job.repoPath);
-        view.packets = entries.filter((e) => job.evidence.includes(e.file)).map((e) => e.packet);
+        const mine = entries.filter((e) => job.evidence.includes(e.file)).map((e) => e.packet);
+        view.packets = mine;
+        const warnings = mine.flatMap((p) => packetWarnings(p).map((w) => `${p.endpoint.method} ${p.endpoint.path}: ${w}`));
+        if (warnings.length) view.warnings = warnings;
       }
       return text(JSON.stringify(view, null, 2));
     }
