@@ -30,10 +30,16 @@ Write pages (POST/PUT/DELETE) must be listed under `pages.allowWrite` with a bod
 
 > Nightly performance run for CTXbuddy. Push only to the `perf-results` branch and to new `perf/nightly-<date>-<endpoint>` branches of mukeshs464/CTXbuddy; never push to DevBuddy and never to `main`.
 > 1. `bash scripts/cloud-setup.sh` (from the CTXbuddy checkout).
-> 2. `node scripts/nightly.mjs --publish` and read `.perf-work/last-run.json`.
+> 2. `node scripts/nightly.mjs --publish` and read `.perf-work/last-run.json` (exit code 1 means a step failed or measured mostly errors).
 > 3. For each diagnosis packet over its `targetP95Ms`: call the CTX `compile_context` tool with the packet's `seedSymbols` as `focusSymbols`, write a fix on a new branch of the target, then prove it with `node scripts/nightly.mjs --target <repo> --prove <branch>@"<METHOD> <path>" --publish`.
 > 4. Open a pull request only for a PROVEN verdict, with the proof card numbers copied from the packet. Report BROKE SOMETHING and WORSE verdicts in the summary; never merge.
 > 5. `git -C .perf-work/perf-results push origin perf-results`.
+
+## Verified in a cloud container (2026-12-17)
+
+`node scripts/nightly.mjs --publish` on the QuickCart demo (in-memory H2, 50 items per cart): diagnose wrote one packet (0% errors); `prove_fix` on `fix/batch-query` gave **PROVEN** in three runs (p95 at 100 users 36→20, 35→25, 29→21 ms; tests 4/4; answers identical); a deliberately wrong fix that ignores quantity gave **BROKE SOMETHING** (`totalCents` changed) while its tests still passed 4/4. The packets were committed to a local `perf-results` branch and rendered by the dashboard's Cloud source. These numbers are this container's, not the laptop Postgres results in PRODUCT_CONTEXT.md.
+
+Options for your own app: `PERF_APP_START`, `PERF_TEST_CMD`, `PERF_READY_LOG` (log text meaning "really ready"), `PERF_TARGET_P95_MS`, and `--body '<json>'` after each `--prove`.
 
 ## Known limits (not verified yet)
 

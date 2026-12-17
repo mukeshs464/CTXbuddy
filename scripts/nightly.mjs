@@ -4,6 +4,7 @@
  *
  *   node scripts/nightly.mjs [--target <app repo>] [--config <devbuddy.yml>] [--diagnose]
  *                            [--prove <ref>@"<METHOD> <path>" [--body '<json>']]... [--publish] [--push]
+ *   node scripts/nightly.mjs --publish-last [--push]   (publish the last run's packets again)
  *
  * It talks to the CTX MCP server over stdio exactly like an editor does (diagnose / prove_fix /
  * job_status), so the nightly path and the interactive path are the same code. Then, with
@@ -40,6 +41,7 @@ function parse(argv) {
     }
     else if (a === "--publish") o.publish = true;
     else if (a === "--push") o.push = true;
+    else if (a === "--publish-last") o.publishLast = true;
     else if (a === "--prove") {
       const v = argv[++i] ?? "";
       const at = v.indexOf("@");
@@ -71,6 +73,15 @@ function demoTarget() {
     "            total += item.getUnitPriceCents() * item.getQuantity();\n" +
     "        }\n";
   fs.writeFileSync(f, fixed.replace(batch, nPlusOne));
+  // DevBuddy's test waits for a page that answers 2xx; the demo has none ("/" is 404), so the
+  // throwaway copy gets one. DevBuddy's own demo is not changed.
+  fs.writeFileSync(
+    path.join(path.dirname(f), "HealthController.java"),
+    "package com.quickcart.demo;\n\n" +
+      "import org.springframework.web.bind.annotation.GetMapping;\n" +
+      "import org.springframework.web.bind.annotation.RestController;\n\n" +
+      "@RestController\nclass HealthController {\n    @GetMapping(\"/health\")\n    String health() {\n        return \"ok\";\n    }\n}\n"
+  );
   fs.writeFileSync(path.join(dst, ".gitignore"), "target/\n.perf/\n", { flag: "a" });
   const g = (...a) => git(dst, "-c", "user.name=nightly", "-c", "user.email=nightly@localhost", ...a);
   g("init", "-q", "-b", "main");
@@ -86,12 +97,18 @@ function demoTarget() {
 
 function demoConfig(target) {
   const cfg = path.join(WORK, "quickcart-devbuddy.yml");
-  run("java", ["-jar", JAR, "init", target, "--out", cfg]);
+  // pages.bodies takes a body file, not inline JSON.
+  const body = path.join(WORK, "quickcart-checkout-body.json");
+  fs.writeFileSync(body, '{"cartId":1}\n');
+  run("java", ["-jar", JAR, "init", target, "--out", cfg, "--force"]);
   let y = fs.readFileSync(cfg, "utf-8");
   // POST /checkout writes an order, so it must be allowed explicitly, with a body.
   y = y.replace(/allowWrite: \[\]/, "allowWrite: ['POST /checkout']")
-    .replace(/bodies: \{\}/, "bodies:\n    'POST /checkout': '{\"cartId\":1}'")
+    .replace(/bodies: \{\}/, `bodies:\n    'POST /checkout': '${body}'`)
     .replace(/targetP95Ms: \d+/, "targetP95Ms: 500")
+    .replace(/healthUrl: '\/'/, "healthUrl: '/health'")
+    .replace(/exclude: \[\]/, "exclude: ['GET /health']")
+    .replace(/# logLine: 'Started '/, "logLine: 'demo data:'")
     .replace(/maxTotalMinutes: \d+/, "maxTotalMinutes: 8");
   fs.writeFileSync(cfg, y);
   return cfg;
@@ -139,7 +156,13 @@ function publish(evidenceFiles, push) {
     git(CTX, "fetch", "-q", "--depth=1", "origin", "perf-results:refs/remotes/origin/perf-results");
     exists = true;
   } catch { /* first run */ }
+  let local = false;
+  try {
+    git(CTX, "rev-parse", "--verify", "--quiet", "refs/heads/perf-results");
+    local = true;
+  } catch { /* no local branch */ }
   if (exists) git(CTX, "worktree", "add", "-q", "-B", "perf-results", results, "origin/perf-results");
+  else if (local) git(CTX, "worktree", "add", "-q", results, "perf-results");
   else {
     git(CTX, "worktree", "add", "-q", "--detach", results);
     git(results, "checkout", "-q", "--orphan", "perf-results");
@@ -167,6 +190,11 @@ function publish(evidenceFiles, push) {
 
 async function main() {
   const o = parse(process.argv.slice(2));
+  if (o.publishLast) {
+    const last = JSON.parse(fs.readFileSync(path.join(WORK, "last-run.json"), "utf-8"));
+    publish(last.files.filter((f) => fs.existsSync(f)), o.push);
+    return;
+  }
   if (!fs.existsSync(JAR)) throw new Error(`DevBuddy jar not found at ${JAR}; run scripts/cloud-setup.sh first`);
   fs.mkdirSync(WORK, { recursive: true });
   const usingDemo = !o.target;
@@ -187,11 +215,13 @@ async function main() {
   const { call, close } = await mcp();
   const written = [];
   const summary = [];
+  let failed = 0;
   try {
     if (o.diagnose) {
       if (!config) throw new Error("--diagnose needs --config <devbuddy.yml> for your own app");
       const { jobId } = await call("diagnose", { repoPath: target, configPath: config });
       const s = await waitJob(call, jobId, 30);
+      if (s.state !== "done") failed++;
       summary.push(`diagnose: ${s.state}${s.note ? ` (${s.note})` : ""}, ${s.evidence.length} packet(s)`);
       written.push(...s.evidence);
     }
@@ -201,12 +231,14 @@ async function main() {
         repoPath: target, endpoint: p.endpoint, ref: p.ref, graph,
         baseUrl: "http://127.0.0.1:8080", appStart: process.env.PERF_APP_START || startCmd,
         testCmd: process.env.PERF_TEST_CMD || "./mvnw -q -B test",
+        ...(usingDemo || process.env.PERF_TARGET_P95_MS ? { targetP95Ms: Number(process.env.PERF_TARGET_P95_MS || 500) } : {}),
         ...(p.body ? { body: p.body } : {}),
         // QuickCart answers "/" before it has seeded its carts; wait for its "demo data:" line.
         ...(process.env.PERF_READY_LOG || usingDemo ? { appReadyLog: process.env.PERF_READY_LOG || "demo data:" } : {}),
       });
       const s = await waitJob(call, jobId, 40);
       const verdict = s.packets?.[0]?.verdict?.result ?? "no verdict";
+      if (s.state !== "done" || s.warnings) failed++;
       summary.push(`prove ${p.ref} ${p.endpoint}: ${s.state}, ${verdict}${s.warnings ? ` WARNING ${s.warnings.join("; ")}` : ""}`);
       written.push(...s.evidence);
     }
@@ -214,9 +246,13 @@ async function main() {
     await close();
   }
   const files = written.map((f) => path.join(target, f)).filter((f) => fs.existsSync(f));
-  if (o.publish) publish(files, o.push);
-  log("summary:\n  " + summary.join("\n  "));
   fs.writeFileSync(path.join(WORK, "last-run.json"), JSON.stringify({ at: new Date().toISOString(), target, summary, files }, null, 2));
+  log("summary:\n  " + summary.join("\n  "));
+  if (o.publish) publish(files, o.push);
+  if (failed) {
+    console.error(`[nightly] ${failed} step(s) failed or measured errors; see the summary above`);
+    process.exitCode = 1;
+  }
 }
 
 main().catch((e) => {
