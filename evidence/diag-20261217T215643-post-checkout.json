@@ -1,0 +1,35 @@
+{
+  "schemaVersion": "1",
+  "kind": "diagnosis",
+  "runId": "diag-20261217T215643",
+  "createdAt": "2026-12-17T21:58:56.407Z",
+  "producer": "devbuddy test",
+  "endpoint": {
+    "method": "POST",
+    "path": "/checkout"
+  },
+  "targetP95Ms": 500,
+  "levels": [
+    {
+      "ratePerSecond": 10,
+      "requests": 300,
+      "p95Ms": 10.8,
+      "errors": 0
+    },
+    {
+      "ratePerSecond": 15,
+      "requests": 449,
+      "p95Ms": 7.2,
+      "errors": 0
+    },
+    {
+      "ratePerSecond": 20,
+      "requests": 600,
+      "p95Ms": 6.3,
+      "errors": 0
+    }
+  ],
+  "suspectedCause": {
+    "text": "Yes (MEASURED): at 10.0 requests per second the slowest 5% took 10.8 ms with 0.0% errors; goal: 500 ms (from devbuddy.yml)."
+  }
+}

@@ -1,0 +1,63 @@
+{
+  "schemaVersion" : "1",
+  "kind" : "proof",
+  "runId" : "20261217-215859-a15b-proof-1797545017",
+  "createdAt" : "2026-12-17T22:03:37.212271732Z",
+  "producer" : "devbuddy prove_fix",
+  "endpoint" : {
+    "method" : "POST",
+    "path" : "/checkout"
+  },
+  "targetP95Ms" : 1000,
+  "repo" : {
+    "commit" : "dabbf65",
+    "branch" : "fix/batch-query"
+  },
+  "loadProfile" : {
+    "levels" : [ 10, 25, 50, 100 ]
+  },
+  "levels" : [ {
+    "users" : 10,
+    "requests" : 93134,
+    "avgMs" : 2.1,
+    "p95Ms" : 5.1,
+    "errors" : 0
+  }, {
+    "users" : 25,
+    "requests" : 130159,
+    "avgMs" : 3.8,
+    "p95Ms" : 7.0,
+    "errors" : 0
+  }, {
+    "users" : 50,
+    "requests" : 143269,
+    "avgMs" : 7.0,
+    "p95Ms" : 12.5,
+    "errors" : 0
+  }, {
+    "users" : 100,
+    "requests" : 169859,
+    "avgMs" : 11.8,
+    "p95Ms" : 21.0,
+    "errors" : 0
+  } ],
+  "correctness" : {
+    "baselineHash" : "ae974fd38b06028a",
+    "sampleCount" : 3,
+    "same" : true,
+    "summary" : "same status, fields and values"
+  },
+  "tests" : {
+    "before" : "4 passed",
+    "after" : "4 passed"
+  },
+  "verdict" : {
+    "result" : "PROVEN",
+    "ref" : "branch fix/batch-query",
+    "comparedAtUsers" : 100,
+    "beforeP95Ms" : 28.8,
+    "afterP95Ms" : 21.0,
+    "summary" : "Proof (DevBuddy) - branch fix/batch-query: PROVEN",
+    "lines" : [ "Slowest 5% at 100 users: 29 -> 21 ms (-27%), within your 1000 ms target.", "Your tests: 4 passed before, 4 passed after.", "POST /checkout answers: same status, fields and values", "Runs: before none, after none" ]
+  }
+}
