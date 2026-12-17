@@ -7,6 +7,7 @@ import {
   capFormattedPacket,
   DEFAULT_INLINE_MAX_CHARS,
 } from "./packetCap.js";
+import { registerPerfTools } from "./perfTools.js";
 
 const compiler = new ContextCompiler();
 
@@ -292,6 +293,8 @@ server.tool(
     };
   }
 );
+
+registerPerfTools(server);
 
 server.registerPrompt(
   "compile_for_task",

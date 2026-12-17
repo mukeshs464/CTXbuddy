@@ -1,0 +1,346 @@
+import { spawn, type ChildProcess } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import fs from "node:fs";
+import fsp from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  packetsFromRateReport,
+  parseEvidencePacket,
+  type EvidencePacket,
+} from "@ctx-compile/contract";
+
+/**
+ * Bridge from the CTX MCP server to DevBuddy (Java). DevBuddy does the measuring and the verdicts;
+ * this file only starts it as a background job, keeps its progress lines, and reads the evidence
+ * packets it leaves in <repo>/.perf/evidence.
+ *
+ * Secrets: nothing secret is ever put on a command line. DevBuddy reads GOOGLE_API_KEY (if it needs
+ * it at all; --prove and `test` do not) from the inherited environment.
+ */
+
+export const PERF_DIR = ".perf";
+export const EVIDENCE_DIR = path.join(PERF_DIR, "evidence");
+export const APPROVAL_FILE = path.join(PERF_DIR, "approval.json");
+const MAX_LINES = 400;
+
+// ---------- jar ----------
+
+/** Where devbuddy-agent.jar is: DEVBUDDY_JAR, else a sibling devbuddy checkout's build output. */
+export function locateJar(env: NodeJS.ProcessEnv = process.env, extraCandidates: string[] = []): string | null {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const candidates = [
+    env.DEVBUDDY_JAR,
+    ...extraCandidates,
+    // packages/mcp-server/dist -> repo root -> ../devbuddy
+    path.resolve(here, "../../../../devbuddy/agent/target/devbuddy-agent.jar"),
+    path.resolve(process.cwd(), "../devbuddy/agent/target/devbuddy-agent.jar"),
+  ].filter((c): c is string => !!c && c.trim() !== "");
+  for (const c of candidates) {
+    try {
+      if (fs.statSync(c).isFile()) return c;
+    } catch {
+      /* next */
+    }
+  }
+  return null;
+}
+
+// ---------- approval ----------
+
+export interface Approval {
+  /** Pages allowed, like "GET /cart/*" or "*" (method and path; * matches any run of characters). */
+  endpoints: string[];
+  /** ISO time after which the approval no longer counts. */
+  expiresAt: string;
+  createdAt?: string;
+}
+
+export function normalizePage(page: string): string {
+  const t = page.trim().replace(/\s+/g, " ");
+  const sp = t.indexOf(" ");
+  if (sp < 0) return `GET ${t}`;
+  return `${t.slice(0, sp).toUpperCase()} ${t.slice(sp + 1)}`;
+}
+
+function globToRegex(glob: string): RegExp {
+  const esc = glob.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*");
+  return new RegExp(`^${esc}$`);
+}
+
+export function pageMatches(pattern: string, page: string): boolean {
+  const p = pattern.trim();
+  if (p === "*") return true;
+  return globToRegex(normalizePage(p)).test(normalizePage(page));
+}
+
+export async function readApproval(repoPath: string): Promise<Approval | null> {
+  try {
+    const raw = JSON.parse(await fsp.readFile(path.join(repoPath, APPROVAL_FILE), "utf-8"));
+    if (!Array.isArray(raw?.endpoints) || typeof raw?.expiresAt !== "string") return null;
+    return { endpoints: raw.endpoints.map(String), expiresAt: raw.expiresAt, createdAt: raw.createdAt };
+  } catch {
+    return null;
+  }
+}
+
+export async function writeApproval(repoPath: string, endpoints: string[], hours: number, now = new Date()): Promise<Approval> {
+  if (endpoints.length === 0) throw new Error("name at least one endpoint, like \"GET /cart/*\" or \"*\"");
+  if (!(hours > 0 && hours <= 72)) throw new Error("hours must be more than 0 and at most 72");
+  const a: Approval = {
+    endpoints,
+    expiresAt: new Date(now.getTime() + hours * 3600_000).toISOString(),
+    createdAt: now.toISOString(),
+  };
+  await fsp.mkdir(path.join(repoPath, PERF_DIR), { recursive: true });
+  await fsp.writeFile(path.join(repoPath, APPROVAL_FILE), JSON.stringify(a, null, 2) + "\n", "utf-8");
+  return a;
+}
+
+/** Null when allowed; otherwise the reason, safe to show. */
+export async function checkApproval(repoPath: string, pages: string[], now = new Date()): Promise<string | null> {
+  const a = await readApproval(repoPath);
+  if (!a) {
+    return `No approval found at ${APPROVAL_FILE}. Load runs need a person's go-ahead: run \`ctx-compile approve --repo <repo> --endpoint "<METHOD> <path>" --hours 8\` (or approve in the dashboard).`;
+  }
+  if (Date.parse(a.expiresAt) <= now.getTime()) {
+    return `The approval in ${APPROVAL_FILE} expired at ${a.expiresAt}; approve again to continue.`;
+  }
+  for (const p of pages) {
+    if (!a.endpoints.some((e) => pageMatches(e, p))) {
+      return `"${normalizePage(p)}" is not in the approved endpoints (${a.endpoints.join(", ")}).`;
+    }
+  }
+  return null;
+}
+
+// ---------- command lines ----------
+
+export interface DiagnoseInput {
+  repoPath: string;
+  /** devbuddy.yml, relative to repoPath or absolute. */
+  configPath: string;
+}
+
+export interface ProveInput {
+  repoPath: string;
+  ref: string;
+  page: string;
+  graph: string;
+  baseUrl: string;
+  appStart: string;
+  appReadyPath?: string;
+  testCmd?: string;
+  targetP95Ms?: number;
+}
+
+const REF = /^[A-Za-z0-9._\/-]{1,200}$/;
+
+export function diagnoseArgs(jar: string, input: DiagnoseInput, reportDir: string): string[] {
+  const cfg = path.resolve(input.repoPath, input.configPath);
+  // No --i-own-this-host: DevBuddy then keeps load on this machine (its loopback rule).
+  return ["-jar", jar, "test", "--config", cfg, "--report-dir", reportDir];
+}
+
+export function proveArgs(jar: string, input: ProveInput): string[] {
+  if (!REF.test(input.ref) || input.ref.startsWith("-")) throw new Error("ref must be a branch or commit name, like fix/batch-query");
+  const args = [
+    "-jar", jar, "chat",
+    "--prove", input.ref,
+    "--page", normalizePage(input.page),
+    "--graph", path.resolve(input.repoPath, input.graph),
+    "--base-url", input.baseUrl,
+    "--app-start", input.appStart,
+  ];
+  if (input.appReadyPath) args.push("--app-ready-path", input.appReadyPath);
+  if (input.testCmd) args.push("--test-cmd", input.testCmd);
+  if (input.targetP95Ms !== undefined) args.push("--target-p95-ms", String(Math.round(input.targetP95Ms)));
+  return args;
+}
+
+// ---------- jobs ----------
+
+export type JobKind = "diagnose" | "prove_fix";
+export type JobState = "running" | "done" | "failed";
+
+export interface Job {
+  id: string;
+  kind: JobKind;
+  repoPath: string;
+  label: string;
+  state: JobState;
+  startedAt: string;
+  endedAt?: string;
+  exitCode?: number | null;
+  lines: string[];
+  /** Packets this job wrote (paths relative to repoPath). */
+  evidence: string[];
+  note?: string;
+}
+
+export interface SpawnLike {
+  (cmd: string, args: string[], opts: { cwd: string; env: NodeJS.ProcessEnv }): ChildProcess;
+}
+
+const defaultSpawn: SpawnLike = (cmd, args, opts) =>
+  spawn(cmd, args, { cwd: opts.cwd, env: opts.env, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+
+export class JobManager {
+  private jobs = new Map<string, Job>();
+
+  constructor(
+    private readonly spawnFn: SpawnLike = defaultSpawn,
+    private readonly javaCmd: string = process.env.DEVBUDDY_JAVA || "java",
+    private readonly now: () => Date = () => new Date()
+  ) {}
+
+  get(id: string): Job | undefined {
+    return this.jobs.get(id);
+  }
+
+  list(): Job[] {
+    return [...this.jobs.values()].sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+  }
+
+  private newId(kind: JobKind): string {
+    const t = this.now().toISOString().replace(/[-:]/g, "").replace(/\..*$/, "");
+    return `${kind}-${t}-${randomBytes(2).toString("hex")}`;
+  }
+
+  /** Starts DevBuddy and returns at once; `after` runs when the process ends (before the job is marked done). */
+  start(
+    kind: JobKind,
+    repoPath: string,
+    label: string,
+    args: string[],
+    after?: (job: Job) => Promise<void>
+  ): Job {
+    const evidenceDir = path.join(repoPath, EVIDENCE_DIR);
+    fs.mkdirSync(evidenceDir, { recursive: true });
+    const job: Job = {
+      id: this.newId(kind),
+      kind,
+      repoPath,
+      label,
+      state: "running",
+      startedAt: this.now().toISOString(),
+      lines: [],
+      evidence: [],
+    };
+    this.jobs.set(job.id, job);
+    const before = new Set(safeList(evidenceDir));
+
+    const env = { ...process.env, DEVBUDDY_EVIDENCE_DIR: evidenceDir };
+    let child: ChildProcess;
+    try {
+      child = this.spawnFn(this.javaCmd, args, { cwd: repoPath, env });
+    } catch (e) {
+      job.state = "failed";
+      job.note = `could not start java: ${(e as Error).message}`;
+      job.endedAt = this.now().toISOString();
+      return job;
+    }
+    const push = (chunk: Buffer | string) => {
+      for (const l of String(chunk).split(/\r?\n/)) {
+        if (l.trim() === "") continue;
+        job.lines.push(l);
+        if (job.lines.length > MAX_LINES) job.lines.splice(0, job.lines.length - MAX_LINES);
+      }
+    };
+    child.stdout?.on("data", push);
+    child.stderr?.on("data", push);
+    child.on("error", (e) => {
+      job.note = `could not start java: ${e.message}`;
+    });
+    child.on("close", async (code) => {
+      job.exitCode = code;
+      try {
+        if (after) await after(job);
+      } catch (e) {
+        job.note = `${job.note ? job.note + "; " : ""}after-run step failed: ${(e as Error).message}`;
+      }
+      for (const f of safeList(evidenceDir)) {
+        if (!before.has(f)) {
+          const rel = path.join(EVIDENCE_DIR, f);
+          if (!job.evidence.includes(rel)) job.evidence.push(rel);
+        }
+      }
+      job.state = job.note?.startsWith("could not start") ? "failed" : finishedState(kind, code);
+      job.endedAt = this.now().toISOString();
+    });
+    return job;
+  }
+}
+
+/**
+ * DevBuddy's exit codes: `test` 0 = the test ran (whatever the answer); `chat --prove` 0 = PROVEN,
+ * 7 = ran but not PROVEN (that is still a finished proof, with a packet). Anything else = failed.
+ */
+export function finishedState(kind: JobKind, code: number | null): JobState {
+  if (code === 0) return "done";
+  if (kind === "prove_fix" && code === 7) return "done";
+  return "failed";
+}
+
+function safeList(dir: string): string[] {
+  try {
+    return fs.readdirSync(dir).filter((f) => f.endsWith(".json"));
+  } catch {
+    return [];
+  }
+}
+
+/** After `devbuddy test`: turn report.json into one diagnosis packet per page in .perf/evidence. */
+export async function writeDiagnosisPackets(repoPath: string, reportDir: string, runId: string, now = new Date()): Promise<string[]> {
+  const raw = await fsp.readFile(path.join(reportDir, "report.json"), "utf-8");
+  const packets = packetsFromRateReport(JSON.parse(raw), { runId, createdAt: now.toISOString() });
+  const dir = path.join(repoPath, EVIDENCE_DIR);
+  await fsp.mkdir(dir, { recursive: true });
+  const out: string[] = [];
+  for (const p of packets) {
+    const name = `${runId}-${slug(`${p.endpoint.method} ${p.endpoint.path}`)}.json`;
+    await fsp.writeFile(path.join(dir, name), JSON.stringify(p, null, 2) + "\n", "utf-8");
+    out.push(path.join(EVIDENCE_DIR, name));
+  }
+  return out;
+}
+
+export function slug(s: string): string {
+  return s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 80) || "endpoint";
+}
+
+// ---------- reading evidence ----------
+
+export interface EvidenceEntry {
+  file: string;
+  packet: EvidencePacket;
+}
+
+/** Valid packets in <repo>/.perf/evidence, newest first; invalid files are listed in `skipped`. */
+export async function readEvidence(
+  repoPath: string,
+  endpoint?: string
+): Promise<{ entries: EvidenceEntry[]; skipped: { file: string; error: string }[] }> {
+  const dir = path.join(repoPath, EVIDENCE_DIR);
+  const entries: EvidenceEntry[] = [];
+  const skipped: { file: string; error: string }[] = [];
+  for (const f of safeList(dir)) {
+    const rel = path.join(EVIDENCE_DIR, f);
+    let text: string;
+    try {
+      text = await fsp.readFile(path.join(dir, f), "utf-8");
+    } catch (e) {
+      skipped.push({ file: rel, error: (e as Error).message });
+      continue;
+    }
+    const r = parseEvidencePacket(text);
+    if (!r.ok) {
+      skipped.push({ file: rel, error: r.error });
+      continue;
+    }
+    if (endpoint && !pageMatches(endpoint, `${r.packet.endpoint.method} ${r.packet.endpoint.path}`)) continue;
+    entries.push({ file: rel, packet: r.packet });
+  }
+  entries.sort((a, b) => b.packet.createdAt.localeCompare(a.packet.createdAt));
+  return { entries, skipped };
+}

@@ -2,6 +2,7 @@
 import path from "node:path";
 import { ContextCompiler } from "@ctx-compile/compiler";
 import { isValidInitTarget, runInit, type InitTarget } from "./init.js";
+import { APPROVAL_FILE, writeApproval } from "./devbuddy.js";
 
 function parseCompileArgs(argv: string[]): {
   repo: string;
@@ -130,11 +131,32 @@ async function handleInitCommand(argv: string[]): Promise<void> {
   }
 }
 
+/** `ctx-compile approve`: the person's go-ahead for diagnose / prove_fix load runs (written to .perf/approval.json). */
+async function handleApproveCommand(argv: string[]): Promise<void> {
+  let repo = process.cwd();
+  let hours = 8;
+  const endpoints: string[] = [];
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if ((a === "--repo" || a === "-r") && argv[i + 1]) repo = argv[++i];
+    else if (a === "--endpoint" && argv[i + 1]) endpoints.push(argv[++i]);
+    else if (a === "--hours" && argv[i + 1]) hours = Number(argv[++i]);
+    else throw new Error(`approve: unexpected argument ${a}`);
+  }
+  const approval = await writeApproval(path.resolve(repo), endpoints, hours);
+  console.log(`[ctx-compile approve] ${APPROVAL_FILE}: ${approval.endpoints.join(", ")} until ${approval.expiresAt}`);
+}
+
 async function main(): Promise<void> {
   const argv = process.argv.slice(2);
 
   if (argv[0] === "init") {
     await handleInitCommand(argv.slice(1));
+    return;
+  }
+
+  if (argv[0] === "approve") {
+    await handleApproveCommand(argv.slice(1));
     return;
   }
 
@@ -145,6 +167,7 @@ async function main(): Promise<void> {
         "Usage:",
         '  ctx-compile --repo <path> --task "<coding task>" [--budget 4000] [--json]',
         "  ctx-compile init [--target antigravity|claude|cursor|all] [--dry-run] [--config-path <path>]",
+        '  ctx-compile approve [--repo <path>] --endpoint "<METHOD> <path>|*" [--endpoint ...] [--hours 8]',
       ].join("\n")
     );
     process.exit(1);
