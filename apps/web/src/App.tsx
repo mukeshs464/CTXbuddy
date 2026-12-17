@@ -24,6 +24,7 @@ import {
 import { AstGraphView } from "./components/AstGraphView";
 import { CommandBar } from "./components/CommandBar";
 import { CompareView } from "./components/CompareView";
+import { PerformanceView } from "./components/PerformanceView";
 import { ConnectAgentView } from "./components/ConnectAgentView";
 import { FinOpsTelemetryTab } from "./components/FinOpsTelemetryTab";
 import { InspectorTab } from "./components/InspectorTab";
@@ -1197,6 +1198,11 @@ export default function App() {
           onCreateKey={handleCreateWorkspaceKey}
           onRevokeKey={handleRevokeWorkspaceKey}
         />
+      )}
+
+      {/* PERFORMANCE: DevBuddy evidence packets (diagnoses + proofs) */}
+      {mode === "perf" && (
+        <PerformanceView repoPath={repoPath} backendOnline={backendOnline} />
       )}
 
       {/* MODE 5: CONNECT AGENT */}

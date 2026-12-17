@@ -1,5 +1,6 @@
 import {
   Building2,
+  Gauge,
   GitCompareArrows,
   KeyRound,
   Plug,
@@ -16,7 +17,7 @@ import type {
   WorkspaceWithStats,
 } from "../types";
 
-export type AppMode = "simple" | "compare" | "pro" | "workspaces" | "connect";
+export type AppMode = "simple" | "compare" | "pro" | "perf" | "workspaces" | "connect";
 export type ConnectionState = "connecting" | "online" | "offline";
 
 interface TopNavProps {
@@ -41,6 +42,7 @@ const MODE_ITEMS: Array<{
   { id: "simple", label: "Simple Mode", icon: Sparkles },
   { id: "compare", label: "Compare", icon: GitCompareArrows },
   { id: "pro", label: "Pro View", icon: Sliders },
+  { id: "perf", label: "Performance", icon: Gauge },
   { id: "workspaces", label: "Workspaces", icon: Building2 },
   { id: "connect", label: "Connect Agent", icon: Plug },
 ];
@@ -94,7 +96,7 @@ export function TopNav({
           </div>
         </div>
 
-        {/* 5-Way Segmented Mode Switcher */}
+        {/* Segmented Mode Switcher */}
         <nav
           aria-label="Workspace mode"
           className="flex items-center rounded-xl border border-white/10 bg-[#121218] p-1 gap-0.5 shadow-inner overflow-x-auto"

@@ -4,6 +4,7 @@ import { RepoWatcher, type WatcherStatus } from "@ctx-compile/compiler";
 import { z } from "zod";
 import { GitHubRepoValidationError } from "./githubRepo.js";
 import { AdaptiveRouter } from "./proxy.js";
+import { listEvidence } from "./perfEvidence.js";
 import { DEFAULT_WORKSPACE_ID, type RouterConfig } from "./types.js";
 
 const SERVER_VERSION = "0.1.0";
@@ -408,6 +409,12 @@ export function createRouterServer(
           body.refresh ?? false
         );
         sendJson(res, 200, result);
+        return;
+      }
+
+      if (method === "GET" && pathname === "/api/perf/evidence") {
+        const repoPath = url.searchParams.get("repoPath")?.trim() || router.getDefaultRepoPath();
+        sendJson(res, 200, await listEvidence(repoPath));
         return;
       }
 
