@@ -8,6 +8,8 @@ The DevBuddy page has two tabs:
 
 ## Run it (Windows)
 
+Shortest way: double-click `start.cmd` in the ctxbuddy folder. It builds if needed, opens two windows (router and dashboard; keep both open) and opens http://localhost:5173. DevBuddy must still be built once:
+
 ```
 cd devbuddy
 runner\mvnw.cmd -f runner\pom.xml install
