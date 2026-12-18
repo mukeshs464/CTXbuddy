@@ -949,7 +949,7 @@ export default function App() {
   return (
     <div
       className={`min-h-screen flex flex-col bg-[#09090b] text-zinc-100 ${
-        product === "ctx" && mode === "pro" ? "lg:h-screen lg:overflow-hidden" : ""
+        product === "home" ? "h-screen overflow-hidden" : product === "ctx" && mode === "pro" ? "lg:h-screen lg:overflow-hidden" : ""
       }`}
     >
       <ProductBar product={product} onChange={setProduct} />
