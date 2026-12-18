@@ -18,7 +18,7 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const CTX = path.resolve(here, "..");
@@ -117,8 +117,8 @@ function demoConfig(target) {
 
 async function mcp() {
   const sdk = path.join(CTX, "node_modules/@modelcontextprotocol/sdk/dist/esm");
-  const { Client } = await import(path.join(sdk, "client/index.js"));
-  const { StdioClientTransport } = await import(path.join(sdk, "client/stdio.js"));
+  const { Client } = await import(pathToFileURL(path.join(sdk, "client/index.js")).href);
+  const { StdioClientTransport } = await import(pathToFileURL(path.join(sdk, "client/stdio.js")).href);
   const t = new StdioClientTransport({
     command: process.execPath,
     args: [path.join(CTX, "packages/mcp-server/dist/index.js")],
@@ -227,11 +227,17 @@ async function main() {
       written.push(...s.evidence);
     }
     for (const p of o.prove) {
-      const startCmd = 'sh -c "./mvnw -q -B -DskipTests package && exec java -jar target/*.jar"';
+      // DevBuddy runs these without a shell. On Windows, cmd needs ".\" because the
+      // current folder may be left out of the search path (NoDefaultCurrentDirectoryInExePath).
+      const win = process.platform === "win32";
+      const startCmd = win
+        ? 'cmd /c ".\\mvnw.cmd -q -B -DskipTests package && for %j in (target\\*.jar) do java -jar %j"'
+        : 'sh -c "./mvnw -q -B -DskipTests package && exec java -jar target/*.jar"';
+      const testCmd = win ? 'cmd /c ".\\mvnw.cmd -q -B test"' : "./mvnw -q -B test";
       const { jobId } = await call("prove_fix", {
         repoPath: target, endpoint: p.endpoint, ref: p.ref, graph,
         baseUrl: "http://127.0.0.1:8080", appStart: process.env.PERF_APP_START || startCmd,
-        testCmd: process.env.PERF_TEST_CMD || "./mvnw -q -B test",
+        testCmd: process.env.PERF_TEST_CMD || testCmd,
         ...(usingDemo || process.env.PERF_TARGET_P95_MS ? { targetP95Ms: Number(process.env.PERF_TARGET_P95_MS || 500) } : {}),
         ...(p.body ? { body: p.body } : {}),
         // QuickCart answers "/" before it has seeded its carts; wait for its "demo data:" line.
