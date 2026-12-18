@@ -2,7 +2,7 @@
 /**
  * Nightly performance run (Claude Code cloud scheduled task, or any Linux box with Java 21 + Node 22).
  *
- *   node scripts/nightly.mjs [--target <app repo>] [--config <devbuddy.yml>] [--diagnose]
+ *   node scripts/nightly.mjs [--target <app repo>] [--config <devbuddy.yml>] [--diagnose [--users N]]
  *                            [--prove <ref>@"<METHOD> <path>" [--body '<json>']]... [--publish] [--push]
  *   node scripts/nightly.mjs --publish-last [--push]   (publish the last run's packets again)
  *
@@ -35,6 +35,7 @@ function parse(argv) {
     else if (a === "--config") o.config = argv[++i];
     else if (a === "--graph") o.graph = argv[++i];
     else if (a === "--diagnose") o.diagnose = true;
+    else if (a === "--users") o.users = Number(argv[++i]);
     else if (a === "--body") {
       if (!o.prove.length) throw new Error("--body goes after the --prove it is for");
       o.prove[o.prove.length - 1].body = argv[++i];
@@ -219,7 +220,7 @@ async function main() {
   try {
     if (o.diagnose) {
       if (!config) throw new Error("--diagnose needs --config <devbuddy.yml> for your own app");
-      const { jobId } = await call("diagnose", { repoPath: target, configPath: config });
+      const { jobId } = await call("diagnose", { repoPath: target, configPath: config, ...(o.users ? { users: o.users } : {}) });
       const s = await waitJob(call, jobId, 30);
       if (s.state !== "done") failed++;
       summary.push(`diagnose: ${s.state}${s.note ? ` (${s.note})` : ""}, ${s.evidence.length} packet(s)`);

@@ -405,3 +405,15 @@ export function packetWarnings(p: EvidencePacket): string[] {
   }
   return out;
 }
+
+/**
+ * A copy of devbuddy.yml with load.targetUsers set (DevBuddy's `test` steps up to that many users,
+ * within its own caps: maxRequestsPerSecond, maxTotalMinutes, stop at stopErrorRate). The person's
+ * config is not changed; the copy goes to .perf/configs.
+ */
+export function withTargetUsers(yaml: string, users: number): string {
+  if (!Number.isInteger(users) || users < 1 || users > 10000) throw new Error("users must be a whole number from 1 to 10000");
+  const re = /^(\s*targetUsers:\s*)\d+/m;
+  if (!re.test(yaml)) throw new Error("the config has no load.targetUsers line; add one (see `devbuddy-agent init`)");
+  return yaml.replace(re, `$1${users}`);
+}

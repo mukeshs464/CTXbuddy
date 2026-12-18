@@ -5,6 +5,7 @@ import { z } from "zod";
 import { GitHubRepoValidationError } from "./githubRepo.js";
 import { AdaptiveRouter } from "./proxy.js";
 import { listEvidence } from "./perfEvidence.js";
+import { DevBuddyBridge } from "./devbuddyBridge.js";
 import { DEFAULT_WORKSPACE_ID, type RouterConfig } from "./types.js";
 
 const SERVER_VERSION = "0.1.0";
@@ -139,6 +140,19 @@ export interface RouterServerOptions {
   port?: number;
   host?: string;
   enableWatcher?: boolean;
+  devbuddy?: DevBuddyBridge;
+}
+
+/**
+ * Starting or stopping DevBuddy runs a process on this machine: only from this machine, and not from
+ * another website open in the same browser (the API answers CORS "*").
+ */
+export function localControlAllowed(req: IncomingMessage): boolean {
+  const ip = req.socket.remoteAddress ?? "";
+  const loopback = ip === "127.0.0.1" || ip === "::1" || ip === "::ffff:127.0.0.1";
+  const origin = req.headers.origin;
+  const originOk = !origin || /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin);
+  return loopback && originOk;
 }
 
 export interface RouterServerHandle {
@@ -274,6 +288,7 @@ export function createRouterServer(
   const startedAt = Date.now();
   const enableWatcher = options.enableWatcher ?? false;
   let watcher: RepoWatcher | null = null;
+  const devbuddy = options.devbuddy ?? new DevBuddyBridge();
 
   const getWatcherStatus = (): WatcherStatus => {
     if (watcher) {
@@ -409,6 +424,20 @@ export function createRouterServer(
           body.refresh ?? false
         );
         sendJson(res, 200, result);
+        return;
+      }
+
+      if (method === "GET" && pathname === "/api/devbuddy/status") {
+        sendJson(res, 200, devbuddy.status());
+        return;
+      }
+
+      if (method === "POST" && (pathname === "/api/devbuddy/start" || pathname === "/api/devbuddy/stop")) {
+        if (!localControlAllowed(req)) {
+          sendJson(res, 403, { error: "DevBuddy can only be started or stopped from this machine's dashboard." });
+          return;
+        }
+        sendJson(res, 200, pathname.endsWith("/start") ? await devbuddy.start() : await devbuddy.stop());
         return;
       }
 
@@ -613,6 +642,7 @@ export function createRouterServer(
   };
 
   const stop = async (): Promise<void> => {
+    await devbuddy.stop();
     if (watcher) {
       watcher.close();
       watcher = null;

@@ -1,6 +1,5 @@
 import {
   Building2,
-  Gauge,
   GitCompareArrows,
   KeyRound,
   Plug,
@@ -17,7 +16,7 @@ import type {
   WorkspaceWithStats,
 } from "../types";
 
-export type AppMode = "simple" | "compare" | "pro" | "perf" | "workspaces" | "connect";
+export type AppMode = "simple" | "compare" | "pro" | "workspaces" | "connect";
 export type ConnectionState = "connecting" | "online" | "offline";
 
 interface TopNavProps {
@@ -42,7 +41,6 @@ const MODE_ITEMS: Array<{
   { id: "simple", label: "Simple Mode", icon: Sparkles },
   { id: "compare", label: "Compare", icon: GitCompareArrows },
   { id: "pro", label: "Pro View", icon: Sliders },
-  { id: "perf", label: "Performance", icon: Gauge },
   { id: "workspaces", label: "Workspaces", icon: Building2 },
   { id: "connect", label: "Connect Agent", icon: Plug },
 ];

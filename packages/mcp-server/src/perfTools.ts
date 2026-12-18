@@ -12,6 +12,7 @@ import {
   packetWarnings,
   proveArgs,
   readEvidence,
+  withTargetUsers,
   writeDiagnosisPackets,
   type Job,
 } from "./devbuddy.js";
@@ -44,19 +45,37 @@ export function jobView(job: Job, tail = 40) {
 export function registerPerfTools(server: McpServer, jobs = new JobManager(), jarFinder = () => locateJar()): JobManager {
   server.tool(
     "diagnose",
-    "Run DevBuddy's deterministic load test (no AI) on the app described by devbuddy.yml, on this machine only. Starts a background job and returns its jobId; poll job_status. Writes one evidence packet per endpoint to .perf/evidence. Needs an approval in .perf/approval.json.",
+    "Run DevBuddy's deterministic load test (no AI) on the app described by devbuddy.yml, on this machine only. Set `users` to choose how many simulated users it steps up to. Starts a background job and returns its jobId; poll job_status. Writes one evidence packet per endpoint to .perf/evidence. Needs an approval in .perf/approval.json.",
     {
       repoPath: z.string().describe("Absolute path to the app's repository (where .perf/ lives)"),
       configPath: z.string().default("devbuddy.yml").describe("DevBuddy config, relative to repoPath"),
+      users: z
+        .number()
+        .int()
+        .min(1)
+        .max(10000)
+        .optional()
+        .describe("Step up to this many simulated users (load.targetUsers); default: the config's value"),
     },
-    async ({ repoPath, configPath }) => {
+    async ({ repoPath, configPath, users }) => {
       const jar = jarFinder();
       if (!jar) return text(NO_JAR, true);
       const refusal = await diagnoseApproval(repoPath);
       if (refusal) return text(refusal, true);
       const runId = `diag-${new Date().toISOString().replace(/[-:]/g, "").replace(/\..*$/, "")}`;
       const reportDir = ensurePerfDir(repoPath, path.join("reports", runId));
-      const job = jobs.start("diagnose", repoPath, `diagnose ${configPath}`, diagnoseArgs(jar, { repoPath, configPath }, reportDir), async (j) => {
+      let cfg = configPath;
+      if (users !== undefined) {
+        try {
+          const yaml = fs.readFileSync(path.resolve(repoPath, configPath), "utf-8");
+          cfg = path.join(ensurePerfDir(repoPath, "configs"), `${runId}.yml`);
+          fs.writeFileSync(cfg, withTargetUsers(yaml, users), "utf-8");
+        } catch (e) {
+          return text(`users: ${(e as Error).message}`, true);
+        }
+      }
+      const label = `diagnose ${configPath}${users !== undefined ? ` up to ${users} users` : ""}`;
+      const job = jobs.start("diagnose", repoPath, label, diagnoseArgs(jar, { repoPath, configPath: cfg }, reportDir), async (j) => {
         if (j.exitCode === 0) j.evidence.push(...(await writeDiagnosisPackets(repoPath, reportDir, runId)));
       });
       return text(JSON.stringify({ jobId: job.id, state: job.state, poll: "job_status" }, null, 2));
@@ -65,7 +84,7 @@ export function registerPerfTools(server: McpServer, jobs = new JobManager(), ja
 
   server.tool(
     "prove_fix",
-    "Prove a fix with DevBuddy: builds the before and after (git ref) in separate worktrees, runs the tests and the same step-up load on both, compares responses (values, row counts, order) and returns a code-computed verdict: PROVEN, IMPROVED, NO REAL CHANGE, WORSE or BROKE SOMETHING. Background job; poll job_status. Needs an approval covering the endpoint.",
+    "Prove a fix with DevBuddy (steps through 10, 25, 50 and 100 users; DevBuddy's --prove has no option to change that yet): builds the before and after (git ref) in separate worktrees, runs the tests and the same step-up load on both, compares responses (values, row counts, order) and returns a code-computed verdict: PROVEN, IMPROVED, NO REAL CHANGE, WORSE or BROKE SOMETHING. Background job; poll job_status. Needs an approval covering the endpoint.",
     {
       repoPath: z.string().describe("Absolute path to the app's repository"),
       endpoint: z.string().describe('The page to prove, like "POST /checkout"'),

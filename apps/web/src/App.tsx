@@ -24,7 +24,9 @@ import {
 import { AstGraphView } from "./components/AstGraphView";
 import { CommandBar } from "./components/CommandBar";
 import { CompareView } from "./components/CompareView";
-import { PerformanceView } from "./components/PerformanceView";
+import { DevBuddyView } from "./components/DevBuddyView";
+import { HomeView } from "./components/HomeView";
+import { ProductBar, productFromHash, productHash, type Product } from "./components/ProductBar";
 import { ConnectAgentView } from "./components/ConnectAgentView";
 import { FinOpsTelemetryTab } from "./components/FinOpsTelemetryTab";
 import { InspectorTab } from "./components/InspectorTab";
@@ -75,6 +77,18 @@ export default function App() {
   const defaultPreset = PRESET_TASKS[0];
 
   const [mode, setMode] = useState<AppMode>("simple");
+  const [product, setProductState] = useState<Product>(() => productFromHash(window.location.hash));
+  const setProduct = (p: Product) => {
+    setProductState(p);
+    const h = productHash(p);
+    history.replaceState(null, "", h || window.location.pathname + window.location.search);
+    window.scrollTo(0, 0);
+  };
+  useEffect(() => {
+    const onHash = () => setProductState(productFromHash(window.location.hash));
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
   const [repoSourceMode, setRepoSourceMode] = useState<RepoSourceMode>("local");
   const [repoPath, setRepoPath] = useState<string>("");
   const [loadedGitHubRepo, setLoadedGitHubRepo] = useState<GitHubLoadResponse | null>(
@@ -935,11 +949,15 @@ export default function App() {
   return (
     <div
       className={`min-h-screen flex flex-col bg-[#09090b] text-zinc-100 ${
-        mode === "pro" ? "lg:h-screen lg:overflow-hidden" : ""
+        product === "ctx" && mode === "pro" ? "lg:h-screen lg:overflow-hidden" : ""
       }`}
     >
+      <ProductBar product={product} onChange={setProduct} />
+      {product === "home" && <HomeView onOpen={setProduct} />}
+      {product === "devbuddy" && <DevBuddyView repoPath={repoPath} backendOnline={backendOnline} />}
+
       {/* Persistent Top Navigation with Brand, 5-Way Mode Switcher, Workspace Selector, AI Keys & Live Status */}
-      <TopNav
+      {product === "ctx" && <TopNav
         mode={mode}
         onModeChange={setMode}
         connectionState={connectionState}
@@ -954,10 +972,10 @@ export default function App() {
         workspaces={workspaces}
         activeWorkspaceId={activeWorkspaceId}
         onActiveWorkspaceChange={handleActiveWorkspaceChange}
-      />
+      />}
 
       {/* Optional Non-blocking Notice Banner */}
-      {statusBanner && (
+      {product === "ctx" && statusBanner && (
         <div className="flex items-center justify-between gap-2 bg-amber-500/12 border-b border-amber-500/30 px-4 py-1.5 text-xs text-amber-200">
           <span className="font-mono text-[11px]">{statusBanner}</span>
           <button
@@ -972,7 +990,7 @@ export default function App() {
       )}
 
       {/* MODE 1: SIMPLE MODE (Default) */}
-      {mode === "simple" && (
+      {product === "ctx" && mode === "simple" && (
         <SimpleWorkspace
           sourceMode={repoSourceMode}
           onSourceModeChange={setRepoSourceMode}
@@ -1004,7 +1022,7 @@ export default function App() {
       )}
 
       {/* MODE 2: COMPARE (Before vs. After Split Comparison) */}
-      {mode === "compare" && (
+      {product === "ctx" && mode === "compare" && (
         <CompareView
           sourceMode={repoSourceMode}
           onSourceModeChange={setRepoSourceMode}
@@ -1034,7 +1052,7 @@ export default function App() {
       )}
 
       {/* MODE 3: PRO VIEW (Full Engineering Console) */}
-      {mode === "pro" && (
+      {product === "ctx" && mode === "pro" && (
         <>
           <CommandBar
             repoPath={repoPath}
@@ -1181,7 +1199,7 @@ export default function App() {
       )}
 
       {/* MODE 4: SAAS WORKSPACES & SCOPED PROXY API KEYS */}
-      {mode === "workspaces" && (
+      {product === "ctx" && mode === "workspaces" && (
         <WorkspacesView
           apiBaseUrl={API_BASE_URL}
           workspaces={workspaces}
@@ -1200,13 +1218,9 @@ export default function App() {
         />
       )}
 
-      {/* PERFORMANCE: DevBuddy evidence packets (diagnoses + proofs) */}
-      {mode === "perf" && (
-        <PerformanceView repoPath={repoPath} backendOnline={backendOnline} />
-      )}
 
       {/* MODE 5: CONNECT AGENT */}
-      {mode === "connect" && (
+      {product === "ctx" && mode === "connect" && (
         <ConnectAgentView
           apiBaseUrl={API_BASE_URL}
           onGoToSimpleMode={() => setMode("simple")}

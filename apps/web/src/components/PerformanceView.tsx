@@ -199,7 +199,15 @@ function DiagnosisDetail({ p }: { p: PerfPacket }) {
 }
 
 export function PerformanceView({ repoPath, backendOnline }: PerformanceViewProps) {
-  const [source, setSource] = useState<PerfSource>(backendOnline ? "local" : "cloud");
+  const [source, setSourceState] = useState<PerfSource>(backendOnline ? "local" : "cloud");
+  // Until the person picks a source, a local server that isn't reachable falls back to Cloud.
+  const picked = useRef(false);
+  const [fallbackNote, setFallbackNote] = useState<string | null>(null);
+  const setSource = (s: PerfSource) => {
+    picked.current = true;
+    setFallbackNote(null);
+    setSourceState(s);
+  };
   const [data, setData] = useState<PerfLoadResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -219,9 +227,19 @@ export function PerformanceView({ repoPath, backendOnline }: PerformanceViewProp
             ? await loadLocal(repoPath || undefined)
             : await loadCloud();
       if (req !== latest.current) return; // a newer source was picked meanwhile
+      if (source === "local" && r.packets.length === 0 && !picked.current) {
+        setFallbackNote("No local runs yet, so this shows the nightly cloud results. Local fills in after diagnose or prove_fix runs.");
+        setSourceState("cloud");
+        return;
+      }
       setData(r);
     } catch (e) {
       if (req !== latest.current) return;
+      if (source === "local" && !picked.current) {
+        setFallbackNote("The local CTX server isn't running, so this shows the nightly cloud results.");
+        setSourceState("cloud");
+        return;
+      }
       setData(null);
       setError(
         source === "local"
@@ -288,6 +306,7 @@ export function PerformanceView({ repoPath, backendOnline }: PerformanceViewProp
         </div>
 
         {error && <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-3 text-sm text-amber-100">{error}</div>}
+        {fallbackNote && <div className="text-xs text-zinc-400">{fallbackNote}</div>}
         {data?.note && <div className="text-xs text-zinc-500">{data.note}</div>}
 
         {data && rows.length === 0 && !error && (
