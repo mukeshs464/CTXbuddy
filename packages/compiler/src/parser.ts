@@ -1,7 +1,11 @@
 import { createRequire } from "node:module";
 import path from "node:path";
 import Parser from "web-tree-sitter";
+import { bodyNode, findDeclarations, findImports, GRAMMAR_FILES, HASH_COMMENTS, hasRules, usedNames } from "./languages.js";
 import { countTokens } from "./tokenizer.js";
+import { planFileRename, type FileRename } from "./rename.js";
+import { normalizeRoutePath } from "./routePath.js";
+import { loopedCalls, type LoopedCall } from "./pages.js";
 import type {
   RouterMount,
   SupportedLanguage,
@@ -12,30 +16,6 @@ import type {
 const require = createRequire(import.meta.url);
 
 type SyntaxNode = Parser.SyntaxNode;
-
-const WASM_FILES: Record<SupportedLanguage, string> = {
-  typescript: "tree-sitter-typescript.wasm",
-  tsx: "tree-sitter-tsx.wasm",
-  javascript: "tree-sitter-javascript.wasm",
-  python: "tree-sitter-python.wasm",
-};
-
-const EXT_TO_LANG: Record<string, SupportedLanguage> = {
-  ".ts": "typescript",
-  ".mts": "typescript",
-  ".cts": "typescript",
-  ".tsx": "tsx",
-  ".js": "javascript",
-  ".mjs": "javascript",
-  ".cjs": "javascript",
-  ".jsx": "javascript",
-  ".py": "python",
-};
-
-export function detectLanguage(filePath: string): SupportedLanguage | null {
-  const ext = path.extname(filePath).toLowerCase();
-  return EXT_TO_LANG[ext] ?? null;
-}
 
 export interface ParsedFileResult {
   language: SupportedLanguage;
@@ -66,10 +46,51 @@ export class AstParser {
     const wasmsPkgDir = path.dirname(
       require.resolve("tree-sitter-wasms/package.json")
     );
-    const wasmPath = path.join(wasmsPkgDir, "out", WASM_FILES[lang]);
+    const wasmPath = path.join(wasmsPkgDir, "out", GRAMMAR_FILES[lang]);
     const loaded = await Parser.Language.load(wasmPath);
     this.languages.set(lang, loaded);
     return loaded;
+  }
+
+  /** True when tree-sitter finds a syntax error in `source`. */
+  async hasSyntaxError(
+    source: string,
+    language: SupportedLanguage
+  ): Promise<boolean> {
+    const lang = await this.getLanguage(language);
+    if (!this.parser) throw new Error("AstParser failed to initialize");
+    this.parser.setLanguage(lang);
+    const tree = this.parser.parse(source);
+    const bad = tree.rootNode.hasError;
+    tree.delete();
+    return bad;
+  }
+
+  async planRename(
+    source: string,
+    language: SupportedLanguage,
+    name: string,
+    newName: string,
+    options: Parameters<typeof planFileRename>[4]
+  ): Promise<FileRename> {
+    const lang = await this.getLanguage(language);
+    if (!this.parser) throw new Error("AstParser failed to initialize");
+    this.parser.setLanguage(lang);
+    const tree = this.parser.parse(source);
+    const plan = planFileRename(tree.rootNode, language, name, newName, options);
+    tree.delete();
+    return plan;
+  }
+
+  /** Calls that wait for something inside a loop; see `loopedCalls`. */
+  async loopedCalls(source: string, language: SupportedLanguage): Promise<LoopedCall[]> {
+    const lang = await this.getLanguage(language);
+    if (!this.parser) throw new Error("AstParser failed to initialize");
+    this.parser.setLanguage(lang);
+    const tree = this.parser.parse(source);
+    const calls = loopedCalls(tree.rootNode, language);
+    tree.delete();
+    return calls;
   }
 
   async parseFile(
@@ -85,13 +106,28 @@ export class AstParser {
     const tree = this.parser.parse(source);
     const lines = source.split(/\r?\n/);
 
+    if (hasRules(language)) {
+      const parsed = {
+        language,
+        imports: findImports(tree.rootNode, language).filter(Boolean),
+        importBindings: {},
+        routerMounts: [],
+        symbols: extractByRules(tree.rootNode, relativeFilePath, language, lines),
+        rawTokens: countTokens(source),
+      };
+      tree.delete();
+      return parsed;
+    }
+
     const imports = extractImports(tree.rootNode, language);
     const importBindings = extractImportBindings(source, language);
     const routerPrefixes = extractRouterPrefixes(source, language);
     const routerMounts = extractRouterMounts(source, language);
     const symbols: SymbolNode[] = [];
 
-    if (language === "python") {
+    if (language === "java") {
+      extractJavaSymbols(tree.rootNode, relativeFilePath, lines, symbols);
+    } else if (language === "python") {
       extractPythonSymbols(
         tree.rootNode,
         relativeFilePath,
@@ -142,6 +178,10 @@ function extractImports(root: SyntaxNode, language: SupportedLanguage): string[]
           }
         }
       }
+    } else if (language === "java") {
+      if (node.type === "import_declaration" && node.namedChildren[0]) {
+        imports.add(node.namedChildren[0].text);
+      }
     } else {
       if (node.type === "import_statement" || node.type === "export_statement") {
         const sourceNode = node.childForFieldName("source");
@@ -173,7 +213,7 @@ function stripQuotes(text: string): string {
   return text.replace(/^['"`]|['"`]$/g, "");
 }
 
-function getLeadingDocComment(lines: string[], startRow: number): string {
+function getLeadingDocComment(lines: string[], startRow: number, hash = true): string {
   const collected: string[] = [];
   let row = startRow - 1;
   let inBlockComment = false;
@@ -207,7 +247,7 @@ function getLeadingDocComment(lines: string[], startRow: number): string {
       continue;
     }
 
-    if (trimmed.startsWith("//") || trimmed.startsWith("#")) {
+    if (trimmed.startsWith("//") || (hash && trimmed.startsWith("#"))) {
       collected.unshift(lines[row]);
       row--;
       continue;
@@ -218,6 +258,10 @@ function getLeadingDocComment(lines: string[], startRow: number): string {
 
   return collected.join("\n");
 }
+
+/** `x: Name`, `<Name/>`, `extends Name`, and `use(name)`, where a function is handed over instead of called. */
+const USES_NAME =
+  /^(?:type_annotation|jsx_opening_element|jsx_self_closing_element|extends_clause|class_heritage|arguments|argument_list)$/;
 
 function collectReferencedNames(node: SyntaxNode, selfName: string): string[] {
   const refs = new Set<string>();
@@ -258,18 +302,16 @@ function collectReferencedNames(node: SyntaxNode, selfName: string): string[] {
           if (prop) refs.add(prop.text);
         }
       }
+    } else if (n.type === "method_invocation") {
+      const called = n.childForFieldName("name");
+      if (called) refs.add(called.text);
     } else if (n.type === "new_expression") {
       const ctor = n.childForFieldName("constructor");
       if (ctor?.type === "identifier") {
         refs.add(ctor.text);
       }
-    } else if (
-      n.type === "type_identifier" ||
-      n.type === "identifier"
-    ) {
-      if (n.type === "type_identifier" || n.parent?.type === "type_annotation") {
-        refs.add(n.text);
-      }
+    } else if (n.type === "type_identifier" || (n.type === "identifier" && USES_NAME.test(n.parent?.type ?? ""))) {
+      refs.add(n.text);
     }
 
     for (const child of n.namedChildren) {
@@ -279,16 +321,6 @@ function collectReferencedNames(node: SyntaxNode, selfName: string): string[] {
 
   walk(node);
   return Array.from(refs).filter((r) => r.length > 1 && !skip.has(r));
-}
-
-function normalizeRoutePath(raw: string): string {
-  const noQuery = raw.split("?")[0] ?? raw;
-  const normalized = noQuery
-    .replace(/\$\{[^}]+\}/g, ":param")
-    .replace(/\{[^}]+\}/g, ":param")
-    .replace(/:[a-zA-Z0-9_]+/g, ":param")
-    .replace(/\/+$/, "");
-  return (normalized || "/").toLowerCase();
 }
 
 export function joinRoutePrefix(prefix: string, routePath: string): string {
@@ -522,7 +554,7 @@ function makeSkeletonFromNode(
   const lines = body.split(/\r?\n/);
   if (lines.length <= 28) return body;
 
-  const ellipsis = language === "python" ? "    # ..." : "  // ...";
+  const ellipsis = language === "python" ? "    # ..." : language === "ruby" ? "  # ..." : "  // ...";
   const selectedIndices = new Set<number>();
 
   // Always keep leading header / docstring / decorators / signature lines
@@ -531,8 +563,9 @@ function makeSkeletonFromNode(
     selectedIndices.add(i);
   }
 
-  const signalRe =
-    /\b(def |async def |class |function |async function |const handle|export |return |throw |raise |await )|fetch\(|apiRequest\(|axios\.|\/api\/|@(?:app|router|blueprint|bp)\./;
+  const signalRe = hasRules(language)
+    ? /^\s*(?:(?:pub|public|private|protected|internal|static|override|async|func|fun|fn|def|class|struct|impl|trait|interface|return|throw|raise|panic|defer|if|for|foreach|while|switch|match|when|case|guard|catch|rescue)\b|@)/
+    : /\b(def |async def |class |function |async function |const handle|export |return |throw |raise |await )|\b(?:for|while)\b.*[({:]|fetch\(|apiRequest\(|axios\.|\/api\/|@(?:app|router|blueprint|bp)\./;
 
   for (let i = headerCap; i < lines.length; i++) {
     if (selectedIndices.size >= 38) break;
@@ -574,20 +607,23 @@ function makeSignatureFromNode(
   docComment: string,
   language: SupportedLanguage
 ): string {
-  const bodyNode = node.childForFieldName("body");
+  const inner = bodyNode(node);
   let header: string;
 
-  if (bodyNode) {
-    const offset = bodyNode.startIndex - node.startIndex;
+  if (inner) {
+    const offset = inner.startIndex - node.startIndex;
     header = node.text.slice(0, offset).trimEnd();
     if (language === "python") {
       header = header.endsWith(":") ? `${header} ...` : `${header}: ...`;
+    } else if (language === "ruby") {
+      header = `${header} # ...`;
     } else {
       header = `${header} { /* ... */ }`;
     }
   } else {
     const firstLine = node.text.split(/\r?\n/)[0] ?? node.text;
     header = firstLine.trimEnd();
+    if (hasRules(language) && header.endsWith("{")) header += " /* ... */ }";
   }
 
   return docComment ? `${docComment}\n${header}` : header;
@@ -603,11 +639,166 @@ function makeTypeStubFromNode(
     if (lines.length <= 6) return node.text;
     return [...lines.slice(0, 5), "  // ... }", "}"].join("\n");
   }
+  if (kind === "class" && node.type.endsWith("_declaration") && /^\s*@/.test(node.text)) {
+    // Java: the first line is an annotation, so take the declaration line instead
+    return signature.split(/\r?\n/).pop() ?? signature;
+  }
   if (kind === "class") {
     const firstLine = node.text.split(/\r?\n/)[0] ?? node.text;
     return `${firstLine.replace(/\{[\s\S]*$/, "").trim()} { /* class */ }`;
   }
   return signature.split(/\r?\n/).pop() ?? signature;
+}
+
+function isFunctionNode(node: SyntaxNode): boolean {
+  return (
+    node.type === "arrow_function" ||
+    node.type === "function_expression" ||
+    node.type === "function"
+  );
+}
+
+function wrapsMultiLineFunction(value: SyntaxNode): boolean {
+  if (value.type !== "call_expression") return false;
+  if (value.endPosition.row - value.startPosition.row < 2) return false;
+  const args = value.childForFieldName("arguments");
+  return Boolean(args?.namedChildren.some(isFunctionNode));
+}
+
+/** `GET /api/orders` for `app.get("/api/orders", handler)` with an inline handler, else null. */
+function inlineRouteName(call: SyntaxNode | undefined): string | null {
+  if (call?.type !== "call_expression") return null;
+  const fn = call.childForFieldName("function");
+  const args = call.childForFieldName("arguments")?.namedChildren ?? [];
+  if (fn?.type !== "member_expression") return null;
+  const target = fn.childForFieldName("object")?.text ?? "";
+  const verb = fn.childForFieldName("property")?.text ?? "";
+  if (!/^(?:app|api|server|fastify)$/i.test(target) && !/router$/i.test(target)) {
+    return null;
+  }
+  if (!/^(?:get|post|put|patch|delete|all)$/.test(verb)) return null;
+  const routePath = args[0]?.type === "string" ? stripQuotes(args[0].text) : "";
+  if (!routePath.startsWith("/") || !args.slice(1).some(isFunctionNode)) return null;
+  return `${verb.toUpperCase()} ${routePath}`;
+}
+
+const JAVA_KINDS: Record<string, SymbolKind> = {
+  class_declaration: "class",
+  record_declaration: "class",
+  interface_declaration: "interface",
+  enum_declaration: "enum",
+  method_declaration: "method",
+  constructor_declaration: "method",
+};
+
+/** Spring mapping paths on one declaration, e.g. `@GetMapping("/orders")` -> ["/orders"]. */
+function springPaths(node: SyntaxNode): { mapped: boolean; paths: string[] } {
+  const modifiers = node.namedChildren.find((c) => c.type === "modifiers")?.text ?? "";
+  const m = /@(?:Request|Get|Post|Put|Patch|Delete)Mapping\b(?:\(([^)]*)\))?/.exec(modifiers);
+  if (!m) return { mapped: false, paths: [] };
+  const paths = Array.from((m[1] ?? "").matchAll(/"(\/[^"]*)"/g), (p) => p[1]);
+  return { mapped: true, paths };
+}
+
+function extractJavaSymbols(
+  root: SyntaxNode,
+  filePath: string,
+  lines: string[],
+  out: SymbolNode[]
+): void {
+  function walk(node: SyntaxNode, owner = "", prefixes: string[] = []): void {
+    const kind = JAVA_KINDS[node.type];
+    if (!kind) {
+      for (const child of node.namedChildren) walk(child, owner, prefixes);
+      return;
+    }
+
+    const name = node.childForFieldName("name")?.text ?? "Anonymous";
+    const qualifiedName = owner ? `${owner}.${name}` : name;
+    const startLine = node.startPosition.row + 1;
+    const docComment = getLeadingDocComment(lines, node.startPosition.row);
+    const body = docComment ? `${docComment}\n${node.text}` : node.text;
+    const signature = makeSignatureFromNode(node, docComment, "java");
+    const typeStub = makeTypeStubFromNode(node, kind, signature);
+    const tokensFull = countTokens(body);
+    const skeleton = makeSkeletonFromNode(body, "java", tokensFull);
+    const spring = springPaths(node);
+    const definedRoutes: string[] = [];
+    if (kind === "method" && spring.mapped) {
+      for (const prefix of prefixes.length ? prefixes : ["/"]) {
+        for (const p of spring.paths.length ? spring.paths : ["/"]) {
+          definedRoutes.push(joinRoutePrefix(prefix, p));
+        }
+      }
+    }
+
+    out.push({
+      id: `${filePath}::${qualifiedName}:${startLine}`,
+      name,
+      qualifiedName,
+      kind,
+      language: "java",
+      filePath,
+      startLine,
+      endLine: node.endPosition.row + 1,
+      exported: /\bpublic\b/.test(node.text.slice(0, node.text.indexOf(name))),
+      docComment,
+      body,
+      skeleton,
+      signature,
+      typeStub,
+      tokensFull,
+      tokensSkeleton: countTokens(skeleton),
+      tokensSig: countTokens(signature),
+      tokensStub: countTokens(typeStub),
+      referencedNames: collectReferencedNames(node, name),
+      ...(definedRoutes.length > 0 ? { definedRoutes } : {}),
+    });
+
+    if (kind === "method") return;
+    const bodyNode = node.childForFieldName("body");
+    for (const child of bodyNode?.namedChildren ?? []) {
+      walk(child, qualifiedName, spring.paths);
+    }
+  }
+
+  walk(root);
+}
+
+function extractByRules(root: SyntaxNode, filePath: string, language: SupportedLanguage, lines: string[]): SymbolNode[] {
+  return findDeclarations(root, language).map(({ node, name, qualifiedName, kind, exported }) => {
+    const startLine = node.startPosition.row + 1;
+    const docComment = getLeadingDocComment(lines, node.startPosition.row, HASH_COMMENTS.has(language));
+    const body = docComment ? `${docComment}\n${node.text}` : node.text;
+    const signature = makeSignatureFromNode(node, docComment, language);
+    const typeStub = makeTypeStubFromNode(node, kind, signature);
+    const tokensFull = countTokens(body);
+    const skeleton = makeSkeletonFromNode(body, language, tokensFull);
+    const { definedRoutes, calledRoutes } = extractRoutesFromText(node.text);
+    return {
+      id: `${filePath}::${qualifiedName}:${startLine}`,
+      name,
+      qualifiedName,
+      kind,
+      language,
+      filePath,
+      startLine,
+      endLine: node.endPosition.row + 1,
+      exported,
+      docComment,
+      body,
+      skeleton,
+      signature,
+      typeStub,
+      tokensFull,
+      tokensSkeleton: countTokens(skeleton),
+      tokensSig: countTokens(signature),
+      tokensStub: countTokens(typeStub),
+      referencedNames: usedNames(node, name),
+      ...(definedRoutes.length > 0 ? { definedRoutes } : {}),
+      ...(calledRoutes.length > 0 ? { calledRoutes } : {}),
+    };
+  });
 }
 
 function extractTsJsSymbols(
@@ -757,10 +948,28 @@ function extractTsJsSymbols(
               "function",
               parentExported
             );
+          } else if (nameNode && valueNode && wrapsMultiLineFunction(valueNode)) {
+            // const server = http.createServer((req, res) => {...}), memo(() => {...}), ...
+            pushSymbol(
+              node,
+              nameNode.text,
+              nameNode.text,
+              "function",
+              parentExported
+            );
           }
         }
       }
       return;
+    }
+
+    if (node.type === "expression_statement") {
+      // app.get("/api/orders", async (req, res) => {...}): the handler has no name of its own
+      const route = inlineRouteName(node.namedChildren[0]);
+      if (route) {
+        pushSymbol(node, route, route, "function", false);
+        return;
+      }
     }
 
     for (const child of node.namedChildren) {

@@ -23,7 +23,8 @@ import type {
 const DEFAULT_API_URL = "http://localhost:4100";
 
 export const API_BASE_URL: string = (
-  import.meta.env.VITE_API_URL as string | undefined
+  // Set by the local server when it serves this page itself (`ctx-compile dashboard`).
+  (window as { __CTX_API__?: string }).__CTX_API__ || (import.meta.env.VITE_API_URL as string | undefined)
 )?.replace(/\/+$/, "") || DEFAULT_API_URL;
 
 async function fetchJson<T>(

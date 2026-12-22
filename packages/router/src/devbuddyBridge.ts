@@ -41,6 +41,8 @@ export function locateDevBuddyJar(env: NodeJS.ProcessEnv = process.env): string 
     // packages/router/dist -> repo root -> ../devbuddy
     path.resolve(here, "../../../../devbuddy/agent/target/devbuddy-agent.jar"),
     path.resolve(process.cwd(), "../devbuddy/agent/target/devbuddy-agent.jar"),
+    // CTXbuddy as a folder inside the DevBuddy repo
+    path.resolve(here, "../../../../agent/target/devbuddy-agent.jar"),
   ].filter((c): c is string => !!c && c.trim() !== "");
   for (const c of candidates) {
     try {

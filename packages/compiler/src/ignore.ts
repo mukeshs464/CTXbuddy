@@ -1,5 +1,4 @@
 import fs from "node:fs";
-import fsp from "node:fs/promises";
 import path from "node:path";
 
 export const CTXIGNORE_FILENAME = ".ctxignore";
@@ -7,6 +6,8 @@ export const CTXIGNORE_FILENAME = ".ctxignore";
 interface IgnoreRule {
   raw: string;
   dirOnly: boolean;
+  /** `!pattern`: includes again what an earlier rule left out. */
+  negated: boolean;
   dirRegex: RegExp;
   fileRegex: RegExp;
 }
@@ -56,6 +57,9 @@ function compileRule(line: string): IgnoreRule | null {
   let cleaned = line.trim().replace(/\\/g, "/");
   if (!cleaned || cleaned.startsWith("#")) return null;
 
+  const negated = cleaned.startsWith("!");
+  if (negated) cleaned = cleaned.slice(1);
+  const rooted = cleaned.startsWith("/");
   cleaned = cleaned.replace(/^\.\//, "").replace(/^\/+/, "");
   if (!cleaned) return null;
 
@@ -63,7 +67,7 @@ function compileRule(line: string): IgnoreRule | null {
   const body = dirOnly ? cleaned.replace(/\/+$/, "") : cleaned;
   if (!body) return null;
 
-  const hasSlash = body.includes("/");
+  const hasSlash = rooted || body.includes("/");
   const hasGlob = /[*?]/.test(body);
   const patternSrc = hasGlob ? globToRegexSource(body) : escapeRegex(body);
   const anchor = hasSlash ? "^" : "(?:^|/)";
@@ -73,7 +77,7 @@ function compileRule(line: string): IgnoreRule | null {
     ? new RegExp(`${anchor}${patternSrc}/.+$`)
     : new RegExp(`${anchor}${patternSrc}(?:/.*)?$`);
 
-  return { raw: line.trim(), dirOnly, dirRegex, fileRegex };
+  return { raw: line.trim(), dirOnly, negated, dirRegex, fileRegex };
 }
 
 export function createCtxIgnoreMatcher(
@@ -98,36 +102,37 @@ export function createCtxIgnoreMatcher(
         .replace(/\/+$/, "");
       if (!normalized) return false;
 
+      let ignored = false;
       for (const rule of rules) {
         if (isDirectory ? rule.dirRegex.test(normalized) : rule.fileRegex.test(normalized)) {
-          return true;
+          ignored = !rule.negated;
         }
       }
-      return false;
+      return ignored;
     },
   };
 }
 
-export async function loadCtxIgnore(repoRoot: string): Promise<CtxIgnoreMatcher> {
-  const ignorePath = path.join(path.resolve(repoRoot), CTXIGNORE_FILENAME);
-  try {
-    const [stat, content] = await Promise.all([
-      fsp.stat(ignorePath),
-      fsp.readFile(ignorePath, "utf-8"),
-    ]);
-    return createCtxIgnoreMatcher(content, stat.mtimeMs);
-  } catch {
-    return createCtxIgnoreMatcher("", null);
+/**
+ * Rules from the root `.gitignore`, then `.ctxignore`, so `!path` in `.ctxignore` can bring
+ * back something git ignores.
+ */
+export function loadCtxIgnoreSync(repoRoot: string): CtxIgnoreMatcher {
+  let content = "";
+  let mtimeMs: number | null = null;
+  for (const name of [".gitignore", CTXIGNORE_FILENAME]) {
+    const file = path.join(path.resolve(repoRoot), name);
+    try {
+      // Added up, so a change to either file changes the total.
+      mtimeMs = (mtimeMs ?? 0) + fs.statSync(file).mtimeMs;
+      content += `${fs.readFileSync(file, "utf-8")}\n`;
+    } catch {
+      // this file does not exist
+    }
   }
+  return createCtxIgnoreMatcher(content, mtimeMs);
 }
 
-export function loadCtxIgnoreSync(repoRoot: string): CtxIgnoreMatcher {
-  const ignorePath = path.join(path.resolve(repoRoot), CTXIGNORE_FILENAME);
-  try {
-    const stat = fs.statSync(ignorePath);
-    const content = fs.readFileSync(ignorePath, "utf-8");
-    return createCtxIgnoreMatcher(content, stat.mtimeMs);
-  } catch {
-    return createCtxIgnoreMatcher("", null);
-  }
+export async function loadCtxIgnore(repoRoot: string): Promise<CtxIgnoreMatcher> {
+  return loadCtxIgnoreSync(repoRoot);
 }

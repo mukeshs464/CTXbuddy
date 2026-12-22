@@ -1,22 +1,21 @@
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
-import { RepoWatcher, type WatcherStatus } from "@ctx-compile/compiler";
+import { GRAMMAR_FILES, RepoWatcher, type SupportedLanguage, type WatcherStatus } from "@ctx-compile/compiler";
 import { z } from "zod";
 import { GitHubRepoValidationError } from "./githubRepo.js";
 import { AdaptiveRouter } from "./proxy.js";
+import { readRecent, readReport } from "@ctx-compile/mcp-server/report";
 import { listEvidence } from "./perfEvidence.js";
+import { serveWeb } from "./webFiles.js";
 import { DevBuddyBridge } from "./devbuddyBridge.js";
 import { DEFAULT_WORKSPACE_ID, type RouterConfig } from "./types.js";
 
 const SERVER_VERSION = "0.1.0";
 const MAX_BODY_BYTES = 2 * 1024 * 1024; // 2 MB
 
-const SupportedLanguageSchema = z.enum([
-  "typescript",
-  "tsx",
-  "javascript",
-  "python",
-]);
+const SupportedLanguageSchema = z.enum(
+  Object.keys(GRAMMAR_FILES) as [SupportedLanguage, ...SupportedLanguage[]]
+);
 
 const ProviderIdSchema = z.enum([
   "gemini",
@@ -141,18 +140,22 @@ export interface RouterServerOptions {
   host?: string;
   enableWatcher?: boolean;
   devbuddy?: DevBuddyBridge;
+  /** Folder of the built dashboard, to serve it from this server too. */
+  webDir?: string;
 }
 
 /**
- * Starting or stopping DevBuddy runs a process on this machine: only from this machine, and not from
- * another website open in the same browser (the API answers CORS "*").
+ * For what only this machine's own user may do or see (starting DevBuddy, their chat history): not from
+ * the network, and not from another website open in the same browser (the API answers CORS "*").
+ * The Host check stops a website whose name was pointed at this machine.
  */
 export function localControlAllowed(req: IncomingMessage): boolean {
   const ip = req.socket.remoteAddress ?? "";
   const loopback = ip === "127.0.0.1" || ip === "::1" || ip === "::ffff:127.0.0.1";
   const origin = req.headers.origin;
   const originOk = !origin || /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin);
-  return loopback && originOk;
+  const hostOk = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(req.headers.host ?? "localhost");
+  return loopback && originOk && hostOk;
 }
 
 export interface RouterServerHandle {
@@ -447,6 +450,18 @@ export function createRouterServer(
         return;
       }
 
+      if (method === "GET" && pathname === "/api/savings") {
+        if (!localControlAllowed(req)) {
+          sendJson(res, 403, { error: "Savings come from your own chat history, so only this computer's dashboard can read them." });
+          return;
+        }
+        const repoPath = url.searchParams.get("repoPath")?.trim() || router.getDefaultRepoPath();
+        const days = Math.min(90, Math.max(1, Number(url.searchParams.get("days")) || 7));
+        const [report, recent] = await Promise.all([readReport(repoPath, days), readRecent().catch(() => null)]);
+        sendJson(res, 200, { ...report, recent });
+        return;
+      }
+
       if (method === "GET" && pathname === "/api/telemetry") {
         const auth = resolveRequestAuth(req, router);
         const limitParam = url.searchParams.get("limit");
@@ -585,6 +600,8 @@ export function createRouterServer(
         sendJson(res, 200, result);
         return;
       }
+
+      if (options.webDir && method === "GET" && (await serveWeb(res, options.webDir, pathname))) return;
 
       sendJson(res, 404, {
         error: "Not found",

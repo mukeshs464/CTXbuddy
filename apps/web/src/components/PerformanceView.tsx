@@ -33,6 +33,8 @@ import {
 interface PerformanceViewProps {
   repoPath: string;
   backendOnline: boolean;
+  /** Show only this project's own runs: no nightly or demo results. */
+  localOnly?: boolean;
 }
 
 const fmtMs = (v?: number) => (v === undefined ? "—" : `${Math.round(v).toLocaleString()} ms`);
@@ -198,10 +200,10 @@ function DiagnosisDetail({ p }: { p: PerfPacket }) {
   );
 }
 
-export function PerformanceView({ repoPath, backendOnline }: PerformanceViewProps) {
-  const [source, setSourceState] = useState<PerfSource>(backendOnline ? "local" : "cloud");
+export function PerformanceView({ repoPath, backendOnline, localOnly = false }: PerformanceViewProps) {
+  const [source, setSourceState] = useState<PerfSource>(backendOnline || localOnly ? "local" : "cloud");
   // Until the person picks a source, a local server that isn't reachable falls back to Cloud.
-  const picked = useRef(false);
+  const picked = useRef(localOnly);
   const [fallbackNote, setFallbackNote] = useState<string | null>(null);
   const setSource = (s: PerfSource) => {
     picked.current = true;
@@ -243,7 +245,7 @@ export function PerformanceView({ repoPath, backendOnline }: PerformanceViewProp
       setData(null);
       setError(
         source === "local"
-          ? `Could not reach the local router (${(e as Error).message}). Start it with \`npm run dev\`, or switch to Cloud.`
+          ? `Could not reach the local router (${(e as Error).message}). Start it with \`npm run dev\`${localOnly ? "" : ", or switch to Cloud"}.`
           : `Could not read ${PERF_RESULTS_URL}/index.json (${(e as Error).message}). The nightly run creates it on the perf-results branch.`
       );
     } finally {
@@ -279,7 +281,7 @@ export function PerformanceView({ repoPath, backendOnline }: PerformanceViewProp
             </p>
           </div>
           <div className="flex items-center gap-2">
-            <div role="tablist" aria-label="Data source" className="inline-flex rounded-xl border border-zinc-800 bg-zinc-900/60 p-0.5">
+            {!localOnly && <div role="tablist" aria-label="Data source" className="inline-flex rounded-xl border border-zinc-800 bg-zinc-900/60 p-0.5">
               {SOURCES.map(({ id, label, icon: Icon }) => (
                 <button
                   key={id}
@@ -294,7 +296,7 @@ export function PerformanceView({ repoPath, backendOnline }: PerformanceViewProp
                   {label}
                 </button>
               ))}
-            </div>
+            </div>}
             <button
               onClick={() => void load()}
               aria-label="Reload"

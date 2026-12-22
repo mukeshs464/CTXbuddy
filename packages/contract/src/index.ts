@@ -95,6 +95,29 @@ export type EvidencePacket = z.infer<typeof evidencePacketSchema>;
 
 export type ParseResult = { ok: true; packet: EvidencePacket } | { ok: false; error: string };
 
+/** "[3, 3, 3, 3, 3, 3, 3, 3, 1, 0]" as "[3 (8 times), 1, 0]": one number per row is unreadable for a long answer. */
+function shortenRowCounts(text: string): string {
+  return text.replace(/\[\d+(?:, \d+){7,}\]/g, (list) => {
+    const runs: Array<{ value: string; times: number }> = [];
+    for (const value of list.slice(1, -1).split(", ")) {
+      const last = runs.at(-1);
+      if (last?.value === value) last.times++;
+      else runs.push({ value, times: 1 });
+    }
+    const shown = runs.slice(0, 8).map((r) => (r.times > 1 ? `${r.value} (${r.times} times)` : r.value));
+    return `[${shown.join(", ")}${runs.length > 8 ? ", ..." : ""}]`;
+  });
+}
+
+function shortenAll<T>(value: T): T {
+  if (typeof value === "string") return shortenRowCounts(value) as T;
+  if (Array.isArray(value)) return value.map(shortenAll) as T;
+  if (value && typeof value === "object") {
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, shortenAll(v)])) as T;
+  }
+  return value;
+}
+
 /** Parses and validates one packet (a JSON string or an already-parsed object). */
 export function parseEvidencePacket(input: string | unknown): ParseResult {
   let value: unknown = input;
@@ -106,7 +129,7 @@ export function parseEvidencePacket(input: string | unknown): ParseResult {
     }
   }
   const r = evidencePacketSchema.safeParse(value);
-  if (r.success) return { ok: true, packet: r.data };
+  if (r.success) return { ok: true, packet: shortenAll(r.data) };
   return {
     ok: false,
     error: r.error.issues.map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`).join("; "),

@@ -15,7 +15,7 @@ const PRICE_UNCACHED_IN_PER_1M = 2.5;
 const PRICE_CACHE_READ_PER_1M = 0.25;
 const PRICE_OUTPUT_PER_1M = 10.0;
 
-const CTX_TOOLS = new Set(["compile_context", "expand_symbol", "inspect_graph"]);
+const CTX_TOOLS = new Set(["compile_context", "expand_symbol", "expand_symbols", "file_outline", "find_references", "inspect_graph"]);
 
 function parseArgs(argv) {
   let brainDir = DEFAULT_BRAIN_DIR;

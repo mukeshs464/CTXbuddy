@@ -1,4 +1,6 @@
 import type { CodeGraph } from "./graph.js";
+import { routeStep } from "./stepRouter.js";
+import { countTokens } from "./tokenizer.js";
 import type {
   CompiledItem,
   CompileResult,
@@ -22,6 +24,7 @@ export interface PackOptions {
   maxSymbols?: number;
   maxPerFile?: number;
   focusFiles?: string[];
+  excludeSymbols?: string[];
 }
 
 export function packContext(
@@ -91,7 +94,9 @@ export function packContext(
   const selectedIds = new Set<string>();
   const touchedFiles = new Set<string>();
   const fileCounts = new Map<string, number>();
-  let usedTokens = 0;
+  const excluded = new Set(options.excludeSymbols ?? []);
+  // Headers are sent to the model too, so they count against the budget.
+  let usedTokens = PACKET_HEADER_TOKENS + countTokens(task);
   let tier1Count = 0;
   let tier2Count = 0;
   let tier3Count = 0;
@@ -100,6 +105,17 @@ export function packContext(
     if (items.length >= maxSymbols) break;
 
     const sym = sorted[i];
+    if (
+      excluded.has(sym.id) ||
+      excluded.has(sym.qualifiedName) ||
+      excluded.has(sym.name)
+    ) {
+      continue;
+    }
+    // A method inside a class that is already included in full would be sent twice.
+    if (items.some((it) => it.tier === 1 && !it.isSkeleton && contains(it, sym))) {
+      continue;
+    }
     const rawScore = blendedScores.get(sym.id) ?? 0;
     if (rawScore <= 0 && items.length >= 3) break;
 
@@ -135,11 +151,17 @@ export function packContext(
       }
     }
 
-    const desiredTier = chooseDesiredTier(sym, i, topSeedIds, normScore);
+    const memberAlreadySent = items.some((it) => contains(sym, it));
+    const desiredTier = memberAlreadySent
+      ? 2
+      : chooseDesiredTier(sym, i, topSeedIds, normScore);
+    const headerTokens = countTokens(
+      `${itemHeader({ ...sym, name: sym.qualifiedName, tier: desiredTier })}\n\n`
+    );
     const chosen = fitWithinBudget(
       sym,
       desiredTier,
-      tokenBudget - usedTokens
+      tokenBudget - usedTokens - headerTokens
     );
 
     if (!chosen) continue;
@@ -162,7 +184,7 @@ export function packContext(
     selectedIds.add(sym.id);
     touchedFiles.add(sym.filePath);
     fileCounts.set(sym.filePath, currentFileCount + 1);
-    usedTokens += chosen.tokens;
+    usedTokens += chosen.tokens + headerTokens;
 
     if (chosen.tier === 1) tier1Count++;
     else if (chosen.tier === 2) tier2Count++;
@@ -240,6 +262,33 @@ export function packContext(
     metrics,
     activeEdges,
   };
+}
+
+/** Tokens of the fixed lines at the top of a packet, without the task text. */
+const PACKET_HEADER_TOKENS = 50;
+
+const TIER_LABELS: Record<ResolutionTier, string> = {
+  1: "full",
+  2: "signature",
+  3: "stub",
+};
+
+type Located = { filePath: string; startLine: number; endLine: number };
+
+function contains(outer: Located, inner: Located): boolean {
+  return (
+    outer.filePath === inner.filePath &&
+    outer.startLine <= inner.startLine &&
+    outer.endLine >= inner.endLine
+  );
+}
+
+/** One-line header above a symbol in a packet. Kept short: a packet holds up to 24 of them. */
+export function itemHeader(
+  item: Located & { name: string; tier: ResolutionTier; isSkeleton?: boolean }
+): string {
+  const label = item.isSkeleton ? "skeleton" : TIER_LABELS[item.tier];
+  return `// [${label}] ${item.filePath}:${item.startLine}-${item.endLine} ${item.name}`;
 }
 
 function chooseDesiredTier(
@@ -344,6 +393,13 @@ function computeComplexityScore(
   return Number(Math.min(1, raw).toFixed(2));
 }
 
+function routeLine(task: string, complexity: number, codeTokens: number): string {
+  const { step, tier, effort, agent } = routeStep({ task, complexity, codeTokens });
+  if (tier === "none") return `${step} step, no model needed`;
+  if (!agent) return `${step} step, small job, stay in the current chat`;
+  return `${step} step, ${tier} model, ${effort} effort, subagent ${agent}`;
+}
+
 function formatCompiledPacket(
   task: string,
   items: CompiledItem[],
@@ -356,26 +412,11 @@ function formatCompiledPacket(
   const header = [
     `# Compiled Context Packet`,
     `- Task: ${task}`,
-    `- Budget: ${usedTokens} / ${tokenBudget} tokens (raw baseline: ${rawBaselineTokens} tokens, saved ${savingsPercent}%)`,
-    `- Resolution: Tier1(Full)=${metrics.tier1Count}, Tier2(Sig)=${metrics.tier2Count}, Tier3(Stub)=${metrics.tier3Count}`,
-    `- Complexity: ${metrics.complexityScore} -> recommended model: ${metrics.recommendedModelTier}`,
+    `- Budget: ${usedTokens}/${tokenBudget} tokens (whole files: ${rawBaselineTokens}, saved ${savingsPercent}%)`,
+    `- Route: ${routeLine(task, metrics.complexityScore, rawBaselineTokens)}`,
+    "",
     "",
   ].join("\n");
 
-  const blocks = items.map((item) => {
-    const tierLabel =
-      item.tier === 1
-        ? item.isSkeleton
-          ? "LEVEL 1 - Smart Skeleton"
-          : "LEVEL 1 - Full Body"
-        : item.tier === 2
-          ? "LEVEL 2 - Signature"
-          : "LEVEL 3 - Type Stub";
-    return [
-      `// [${tierLabel}] ${item.filePath}:${item.startLine}-${item.endLine} | ${item.name} (score: ${item.score}, ${item.reason}, ${item.tokens} tok)`,
-      item.content,
-    ].join("\n");
-  });
-
-  return `${header}${blocks.join("\n\n")}`;
+  return `${header}${items.map((i) => `${itemHeader(i)}\n${i.content}`).join("\n\n")}`;
 }

@@ -1098,3 +1098,19 @@ describe("Shadow Parity Calibration (Scorer, Passive Sampling & SQLite Endpoints
     );
   });
 });
+
+it("SyntaxGate checks the languages the compiler reads, by their usual fence names", async () => {
+  const gate = new SyntaxGate();
+  const fence = (lang: string, code: string) => gate.verify(`Here is the change:\n\n\`\`\`${lang}\n${code}\n\`\`\``);
+  const good: Array<[string, string]> = [
+    ["go", "func Add(a, b int) int {\n\treturn a + b\n}"],
+    ["rs", "fn first<'a>(x: &'a str) -> &'a str {\n    x\n}"],
+    ["c#", "public class A { public int B() { return 1; } }"],
+    ["ruby", "def add(a, b)\n  a + b\nend"],
+  ];
+  for (const [lang, code] of good) {
+    const res = await fence(lang, code);
+    assert.ok(res.passed && res.checkedBlocks === 1, `${lang}: ${res.errors.join("; ")}`);
+  }
+  assert.equal((await fence("go", "func Add(a int int {\n\treturn a\n")).passed, false);
+});

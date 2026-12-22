@@ -191,7 +191,7 @@ export function ConnectAgentView({
                   </code>{" "}
                   and{" "}
                   <code className="rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-xs text-emerald-300">
-                    expand_symbol
+                    expand_symbols
                   </code>{" "}
                   tools and stops wasting tokens reading whole files.
                 </p>

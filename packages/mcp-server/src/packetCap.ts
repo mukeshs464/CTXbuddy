@@ -1,20 +1,13 @@
-import type { CompiledItem, CompileResult } from "@ctx-compile/compiler";
+import {
+  itemHeader,
+  type CompiledItem,
+  type CompileResult,
+} from "@ctx-compile/compiler";
 
 export const DEFAULT_INLINE_MAX_CHARS = 7200;
 
 function formatItemBlock(item: CompiledItem): string {
-  const tierLabel =
-    item.tier === 1
-      ? item.isSkeleton
-        ? "LEVEL 1 - Smart Skeleton"
-        : "LEVEL 1 - Full Body"
-      : item.tier === 2
-        ? "LEVEL 2 - Signature"
-        : "LEVEL 3 - Type Stub";
-  return [
-    `// [${tierLabel}] ${item.filePath}:${item.startLine}-${item.endLine} | ${item.name} (score: ${item.score}, ${item.reason}, ${item.tokens} tok)`,
-    item.content,
-  ].join("\n");
+  return `${itemHeader(item)}\n${item.content}`;
 }
 
 function buildOmittedFooter(
@@ -42,7 +35,7 @@ export function capFormattedPacket(
     return result.formattedPacket;
   }
 
-  const firstBlockIdx = result.formattedPacket.indexOf("\n// [LEVEL ");
+  const firstBlockIdx = result.formattedPacket.indexOf("\n// [");
   const header =
     firstBlockIdx !== -1
       ? result.formattedPacket.slice(0, firstBlockIdx).trimEnd()

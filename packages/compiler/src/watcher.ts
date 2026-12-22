@@ -6,7 +6,7 @@ import {
   loadCtxIgnoreSync,
   type CtxIgnoreMatcher,
 } from "./ignore.js";
-import { detectLanguage } from "./parser.js";
+import { detectLanguage } from "./languages.js";
 
 export interface WatcherStatus {
   watching: boolean;

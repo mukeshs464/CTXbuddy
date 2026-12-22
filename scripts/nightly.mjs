@@ -22,7 +22,10 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const CTX = path.resolve(here, "..");
-const DEVBUDDY = path.resolve(process.env.DEVBUDDY_DIR || path.join(CTX, "..", "devbuddy"));
+// Next to CTXbuddy, or the parent when CTXbuddy is a folder inside the DevBuddy repo.
+const PARENT = path.join(CTX, "..");
+const INSIDE = fs.existsSync(path.join(PARENT, "agent/pom.xml"));
+const DEVBUDDY = path.resolve(process.env.DEVBUDDY_DIR || (INSIDE ? PARENT : path.join(PARENT, "devbuddy")));
 const WORK = path.resolve(process.env.PERF_WORK_DIR || path.join(CTX, ".perf-work"));
 const JAR = process.env.DEVBUDDY_JAR || path.join(DEVBUDDY, "agent/target/devbuddy-agent.jar");
 const RUNNER = path.join(DEVBUDDY, "runner/target/devbuddy-runner.jar");

@@ -1,5 +1,6 @@
 import path from "node:path";
 import type { CoChangePair } from "./gitGraph.js";
+import { BUILT_IN, hasRules, moduleNames, SHARED_FOLDER } from "./languages.js";
 import { joinRoutePrefix } from "./parser.js";
 import type { EdgeKind, FileInfo, GraphEdge, SymbolNode } from "./types.js";
 
@@ -53,9 +54,14 @@ export class CodeGraph {
 
     // 1. Resolve file-level imports to target files
     const fileImportedTargets = new Map<string, Set<string>>();
+    const byModule = this.filesByModule();
     for (const [filePath, info] of this.files.entries()) {
       const targets = new Set<string>();
       for (const imp of info.imports) {
+        if (hasRules(info.language)) {
+          for (const name of moduleNames(imp, info.language)) byModule.get(name)?.forEach((f) => targets.add(f));
+          continue;
+        }
         const resolved = this.resolveImportPath(filePath, imp);
         if (resolved) targets.add(resolved);
       }
@@ -151,12 +157,19 @@ export class CodeGraph {
           if (!target) return false;
           return (
             target.filePath === sym.filePath ||
-            importedFiles.has(target.filePath)
+            importedFiles.has(target.filePath) ||
+            (SHARED_FOLDER.has(sym.language) &&
+              target.language === sym.language &&
+              path.posix.dirname(target.filePath) === path.posix.dirname(sym.filePath))
           );
         });
 
-        const targets =
-          prioritized.length > 0 ? prioritized : candidateIds.slice(0, 3);
+        const guessed = !hasRules(sym.language)
+          ? candidateIds.slice(0, 3)
+          : candidateIds.length === 1 && !BUILT_IN.has(refName)
+            ? candidateIds
+            : [];
+        const targets = prioritized.length > 0 ? prioritized : guessed;
 
         for (const targetId of targets) {
           const target = this.nodes.get(targetId);
@@ -214,6 +227,50 @@ export class CodeGraph {
     }
   }
 
+  /** Files under their own name and under their folder's name, for languages whose imports name modules. */
+  private filesByModule(): Map<string, string[]> {
+    const out = new Map<string, string[]>();
+    for (const [file, { language }] of this.files) {
+      if (!hasRules(language)) continue;
+      const { name, dir } = path.posix.parse(file);
+      for (const key of new Set([name, path.posix.basename(dir)])) {
+        if (key) out.set(key, [...(out.get(key) ?? []), file]);
+      }
+    }
+    return out;
+  }
+
+  /** The defining file and every file that imports it, directly or through other files. */
+  filesReaching(target: string): Set<string> {
+    const importers = new Map<string, string[]>();
+    for (const [file, info] of this.files) {
+      for (const spec of [...info.imports, ...Object.values(info.importBindings ?? {})]) {
+        const to = this.resolveImportPath(file, spec);
+        if (to) importers.set(to, [...(importers.get(to) ?? []), file]);
+      }
+    }
+    const reached = new Set([target]);
+    for (const file of reached) for (const f of importers.get(file) ?? []) reached.add(f);
+    return reached;
+  }
+
+  /** The module `name` is imported from in `file`, when that module is not found among the indexed files. */
+  unresolvedImport(file: string, source: string, name: string): string | null {
+    const word = `(?<![\\w$])${name.replace(/\$/g, "\\$")}(?![\\w$])`;
+    const patterns = file.endsWith(".py")
+      ? [`from\\s+([\\w.]+)\\s+import\\s+(?:\\([^)]*?|[^\\n]*?)${word}`]
+      : [
+          `(?:import|export)\\s[^;"'\`]*?${word}[^;"'\`]*?from\\s*["']([^"']+)["']`,
+          `\\{[^{}]*?${word}[^{}]*?\\}\\s*=\\s*(?:await\\s+import|require)\\s*\\(\\s*["']([^"']+)["']`,
+        ];
+    for (const p of patterns) {
+      for (const m of source.matchAll(new RegExp(p, "g"))) {
+        if (!this.resolveImportPath(file, m[1])) return m[1];
+      }
+    }
+    return null;
+  }
+
   private resolveImportPath(fromFile: string, specifier: string): string | null {
     const normalizedFrom = fromFile.replace(/\\/g, "/");
     const fromDir = path.posix.dirname(normalizedFrom);
@@ -239,11 +296,27 @@ export class CodeGraph {
       return null;
     }
 
-    if (!specifier.startsWith(".")) return null;
-    const stripped = specifier.replace(/\.(js|jsx|mjs|cjs)$/, "");
-    const base = path.posix.normalize(path.posix.join(fromDir, stripped));
+    if (normalizedFrom.endsWith(".java")) {
+      const suffix = `${specifier.replace(/\./g, "/")}.java`;
+      for (const file of this.files.keys()) {
+        if (file === suffix || file.endsWith(`/${suffix}`)) return file;
+      }
+      return null;
+    }
 
-    const candidates = [
+    const stripped = specifier.replace(/\.(js|jsx|mjs|cjs)$/, "");
+    const bases: string[] = [];
+    if (specifier.startsWith(".")) {
+      bases.push(path.posix.normalize(path.posix.join(fromDir, stripped)));
+    } else if (/^[@~]\//.test(specifier)) {
+      // The usual "@/lib/db" alias: from the project's src folder or its root, nearest first.
+      for (let dir = fromDir; ; dir = path.posix.dirname(dir)) {
+        bases.push(path.posix.join(dir, "src", stripped.slice(2)), path.posix.join(dir, stripped.slice(2)));
+        if (dir === "." || dir === "/") break;
+      }
+    }
+
+    const candidates = bases.flatMap((base) => [
       base,
       `${base}.ts`,
       `${base}.tsx`,
@@ -253,7 +326,7 @@ export class CodeGraph {
       `${base}/index.ts`,
       `${base}/index.tsx`,
       `${base}/index.js`,
-    ];
+    ]);
 
     for (const cand of candidates) {
       if (this.files.has(cand)) return cand;
@@ -368,7 +441,8 @@ export class CodeGraph {
         const taskAsksForTests = /\b(test|tests|spec|qa|benchmark)\b/i.test(task);
         const isTestFile =
           /(?:^|\/)(?:tests?|__tests__|qa|specs?)\//i.test(sym.filePath) ||
-          /\.(?:test|spec)\.[jt]sx?$/i.test(sym.filePath);
+          /\.(?:test|spec)\.[jt]sx?$|_(?:test|spec)\.(?:go|rb|py)$/i.test(sym.filePath) ||
+          /Tests?\.(?:java|kt|cs|swift|php)$/.test(sym.filePath);
         if (isTestFile && !taskAsksForTests) {
           score *= 0.35;
         }

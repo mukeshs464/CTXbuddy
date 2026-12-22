@@ -4,7 +4,9 @@ import path from "node:path";
 import {
   ContextCompiler,
   countTokens,
+  detectLanguage,
   type CompileResult,
+  type StepEffort,
   type SupportedLanguage,
 } from "@ctx-compile/compiler";
 import { estimateTokenCostUsd, scoreAndRoute } from "./complexity.js";
@@ -514,6 +516,7 @@ export class AdaptiveRouter {
       messages: params.messages,
       temperature: params.temperature,
       maxTokens: params.maxTokens,
+      effort: routingDecision.effort,
     });
 
     // Stage 4: Tree-sitter Syntax Verification Gate & Auto-Escalation
@@ -557,6 +560,7 @@ export class AdaptiveRouter {
         messages: params.messages,
         temperature: params.temperature,
         maxTokens: params.maxTokens,
+        effort: "high",
         priorFailureErrors: syntaxGate.errors,
       });
 
@@ -955,6 +959,7 @@ export class AdaptiveRouter {
     messages?: ChatMessage[];
     temperature?: number;
     maxTokens?: number;
+    effort?: StepEffort;
     priorFailureErrors?: string[];
   }): Promise<ModelCallOutput> {
     const upstreamUrl = this.providerConfig.getBaseUrlForTier(opts.tier);
@@ -973,6 +978,7 @@ export class AdaptiveRouter {
         messages: opts.messages,
         temperature: opts.temperature,
         maxTokens: opts.maxTokens,
+        effort: opts.effort,
         priorFailureErrors: opts.priorFailureErrors,
       });
     }
@@ -1002,6 +1008,7 @@ export class AdaptiveRouter {
     messages?: ChatMessage[];
     temperature?: number;
     maxTokens?: number;
+    effort?: StepEffort;
     priorFailureErrors?: string[];
   }): Promise<ModelCallOutput> {
     const contextSystemMessage = [
@@ -1031,6 +1038,7 @@ export class AdaptiveRouter {
       messages: outgoingMessages,
       temperature: opts.temperature,
       maxTokens: opts.maxTokens,
+      effort: opts.effort,
     });
   }
 
@@ -1060,7 +1068,9 @@ export class AdaptiveRouter {
     messages: ChatMessage[];
     temperature?: number;
     maxTokens?: number;
+    effort?: StepEffort;
   }): Promise<ModelCallOutput> {
+    const effort = acceptsEffort(opts.model) ? opts.effort : undefined;
     const endpoint = opts.upstreamUrl.endsWith("/chat/completions")
       ? opts.upstreamUrl
       : `${opts.upstreamUrl.replace(/\/+$/, "")}/chat/completions`;
@@ -1080,7 +1090,8 @@ export class AdaptiveRouter {
         model: opts.model,
         messages: opts.messages,
         temperature: opts.temperature ?? 0.2,
-        max_tokens: opts.maxTokens ?? 1024,
+        max_tokens: opts.maxTokens ?? (effort ? EFFORT_MAX_TOKENS[effort] : 1024),
+        ...(effort ? { reasoning_effort: effort } : {}),
       }),
       signal: AbortSignal.timeout(45_000),
     });
@@ -1108,15 +1119,22 @@ export class AdaptiveRouter {
   }
 }
 
+/** Models whose OpenAI-compatible endpoint takes `reasoning_effort`; others may reject it. */
+function acceptsEffort(model: string): boolean {
+  return /^(?:models\/)?gemini-(?:2\.5|[3-9])/.test(model);
+}
+
+/** Thinking counts towards max_tokens, so the default limit grows with the effort. */
+const EFFORT_MAX_TOKENS: Record<StepEffort, number> = {
+  low: 4096,
+  medium: 12288,
+  high: 32768,
+};
+
 function inferPrimaryLanguage(compile: CompileResult): SupportedLanguage {
   const counts = new Map<SupportedLanguage, number>();
   for (const item of compile.items) {
-    const ext = path.extname(item.filePath).toLowerCase();
-    let lang: SupportedLanguage = "typescript";
-    if (ext === ".py") lang = "python";
-    else if (ext === ".tsx") lang = "tsx";
-    else if (ext === ".js" || ext === ".mjs" || ext === ".cjs" || ext === ".jsx")
-      lang = "javascript";
+    const lang = detectLanguage(item.filePath) ?? "typescript";
     counts.set(lang, (counts.get(lang) ?? 0) + 1);
   }
   let best: SupportedLanguage = "typescript";

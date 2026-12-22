@@ -14,6 +14,7 @@ const handle = createRouterServer({
   port,
   host,
   enableWatcher,
+  webDir: process.env.CTX_WEB_DIR,
   config: {
     defaultRepoPath,
   },

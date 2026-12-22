@@ -19,7 +19,6 @@ import {
   proveArgs,
   readEvidence,
   writeApproval,
-  withTargetUsers,
   writeDiagnosisPackets,
   type SpawnLike,
 } from "./devbuddy.js";
@@ -175,16 +174,6 @@ describe("jobs", () => {
       assert.equal(entries[0].packet.kind, "diagnosis");
       assert.equal(entries[0].packet.levels?.[0].p95Ms, 812);
     });
-  });
-});
-
-describe("diagnose users", () => {
-  it("changes only load.targetUsers and refuses silly values", () => {
-    const y = "load:\n  targetUsers: 100\n  startRate: 25\n";
-    assert.equal(withTargetUsers(y, 500), "load:\n  targetUsers: 500\n  startRate: 25\n");
-    assert.throws(() => withTargetUsers(y, 0));
-    assert.throws(() => withTargetUsers(y, 2.5));
-    assert.throws(() => withTargetUsers("load:\n  startRate: 25\n", 50), /no load.targetUsers/);
   });
 });
 

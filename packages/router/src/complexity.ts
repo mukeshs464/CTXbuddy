@@ -1,4 +1,4 @@
-import type { CompileResult } from "@ctx-compile/compiler";
+import { routeStep, type CompileResult } from "@ctx-compile/compiler";
 import {
   DEFAULT_COMPLEXITY_THRESHOLD,
   DEFAULT_FAST_MODEL,
@@ -136,6 +136,10 @@ export function scoreAndRoute(
     );
   }
 
+  const stepRoute = routeStep({ task: promptText, complexity: complexityScore });
+  const effort = stepRoute.effort ?? "low";
+  reasons.push(`${stepRoute.step} step -> ${effort} effort (${stepRoute.reason})`);
+
   // Cost comparison: raw uncompiled baseline sent to Frontier vs compiled packet sent to routed model
   const estimatedCostRawUsd = estimateTokenCostUsd(
     compileResult.rawBaselineTokens,
@@ -164,6 +168,8 @@ export function scoreAndRoute(
   return {
     selectedTier,
     selectedModel,
+    step: stepRoute.step,
+    effort,
     complexityScore,
     reasons,
     estimatedCostRawUsd,

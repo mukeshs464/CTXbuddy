@@ -1,6 +1,8 @@
 import type {
   CompileResult,
   GraphSnapshot,
+  StepEffort,
+  StepKind,
   SupportedLanguage,
   SymbolNode,
 } from "@ctx-compile/compiler";
@@ -142,6 +144,9 @@ export interface RouterConfig {
 export interface RoutingDecision {
   selectedTier: ModelTier;
   selectedModel: string;
+  step: StepKind;
+  /** Reasoning effort for this step; sent only to models that accept it. */
+  effort: StepEffort;
   complexityScore: number;
   reasons: string[];
   estimatedCostRawUsd: number;

@@ -26,6 +26,7 @@ import { CommandBar } from "./components/CommandBar";
 import { CompareView } from "./components/CompareView";
 import { DevBuddyView } from "./components/DevBuddyView";
 import { HomeView } from "./components/HomeView";
+import { ProjectView } from "./components/ProjectView";
 import { ProductBar, productFromHash, productHash, type Product } from "./components/ProductBar";
 import { ConnectAgentView } from "./components/ConnectAgentView";
 import { FinOpsTelemetryTab } from "./components/FinOpsTelemetryTab";
@@ -954,6 +955,7 @@ export default function App() {
     >
       <ProductBar product={product} onChange={setProduct} />
       {product === "home" && <HomeView onOpen={setProduct} />}
+      {product === "project" && <ProjectView repoPath={repoPath} backendOnline={backendOnline} />}
       {product === "devbuddy" && <DevBuddyView repoPath={repoPath} backendOnline={backendOnline} />}
 
       {/* Persistent Top Navigation with Brand, 5-Way Mode Switcher, Workspace Selector, AI Keys & Live Status */}

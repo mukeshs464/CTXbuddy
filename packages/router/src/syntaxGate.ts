@@ -1,19 +1,12 @@
 import { createRequire } from "node:module";
 import path from "node:path";
 import Parser from "web-tree-sitter";
-import type { SupportedLanguage } from "@ctx-compile/compiler";
+import { GRAMMAR_FILES, type SupportedLanguage } from "@ctx-compile/compiler";
 import type { SyntaxErrorDetail, VerificationResult } from "./types.js";
 
 const require = createRequire(import.meta.url);
 
 type SyntaxNode = Parser.SyntaxNode;
-
-const WASM_FILES: Record<SupportedLanguage, string> = {
-  typescript: "tree-sitter-typescript.wasm",
-  tsx: "tree-sitter-tsx.wasm",
-  javascript: "tree-sitter-javascript.wasm",
-  python: "tree-sitter-python.wasm",
-};
 
 const FENCE_LANG_MAP: Record<string, SupportedLanguage> = {
   ts: "typescript",
@@ -28,6 +21,22 @@ const FENCE_LANG_MAP: Record<string, SupportedLanguage> = {
   cjs: "javascript",
   py: "python",
   python: "python",
+  java: "java",
+  go: "go",
+  golang: "go",
+  rs: "rust",
+  rust: "rust",
+  cs: "csharp",
+  csharp: "csharp",
+  "c#": "csharp",
+  rb: "ruby",
+  ruby: "ruby",
+  swift: "swift",
+  c: "c",
+  h: "cpp",
+  cpp: "cpp",
+  cc: "cpp",
+  "c++": "cpp",
 };
 
 const NON_CODE_FENCE_LANGS = new Set([
@@ -79,7 +88,7 @@ async function loadGrammar(lang: SupportedLanguage): Promise<Parser.Language> {
   const wasmsPkgDir = path.dirname(
     require.resolve("tree-sitter-wasms/package.json")
   );
-  const wasmPath = path.join(wasmsPkgDir, "out", WASM_FILES[lang]);
+  const wasmPath = path.join(wasmsPkgDir, "out", GRAMMAR_FILES[lang]);
   const loaded = await Parser.Language.load(wasmPath);
   sharedLanguages.set(lang, loaded);
   return loaded;
@@ -120,7 +129,7 @@ function extractFencedBlocks(
   defaultLanguage?: SupportedLanguage
 ): { blocks: ExtractedBlock[]; hasUnclosedFence: boolean; trailingUnclosed?: ExtractedBlock } {
   const blocks: ExtractedBlock[] = [];
-  const fenceRegex = /```([a-zA-Z0-9_+-]*)[ \t]*\r?\n([\s\S]*?)```/g;
+  const fenceRegex = /```([a-zA-Z0-9_+#-]*)[ \t]*\r?\n([\s\S]*?)```/g;
   let match: RegExpExecArray | null;
   let lastMatchEnd = 0;
 
@@ -150,7 +159,7 @@ function extractFencedBlocks(
 
   // Check if there's an unclosed ``` fence after the last closed block
   const remainder = text.slice(lastMatchEnd);
-  const openFenceMatch = /```([a-zA-Z0-9_+-]*)[ \t]*\r?\n([\s\S]*)$/.exec(
+  const openFenceMatch = /```([a-zA-Z0-9_+#-]*)[ \t]*\r?\n([\s\S]*)$/.exec(
     remainder
   );
   if (openFenceMatch) {
@@ -418,7 +427,7 @@ export class SyntaxGate {
 
     if (
       errors.length === 0 &&
-      block.language !== "python"
+      /^(?:typescript|tsx|javascript|java)$/.test(block.language)
     ) {
       const delimiterErr = checkDelimiterBalance(block.code);
       if (delimiterErr) {

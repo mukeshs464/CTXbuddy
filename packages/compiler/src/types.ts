@@ -1,4 +1,18 @@
-export type SupportedLanguage = "typescript" | "tsx" | "javascript" | "python";
+export type SupportedLanguage =
+  | "typescript"
+  | "tsx"
+  | "javascript"
+  | "python"
+  | "java"
+  | "go"
+  | "rust"
+  | "csharp"
+  | "php"
+  | "ruby"
+  | "kotlin"
+  | "swift"
+  | "c"
+  | "cpp";
 
 export type SymbolKind =
   | "function"
@@ -83,6 +97,8 @@ export interface CompileRequest {
   minRelevanceScore?: number;
   maxSymbols?: number;
   maxPerFile?: number;
+  /** Symbol ids or names the caller already has in its conversation; they are not sent again. */
+  excludeSymbols?: string[];
 }
 
 export type ResolutionTier = 1 | 2 | 3;

@@ -9,6 +9,7 @@ import {
   parseEvidencePacket,
   type EvidencePacket,
 } from "@ctx-compile/contract";
+import { raisePriority, realJava } from "./quiet.js";
 
 /**
  * Bridge from the CTX MCP server to DevBuddy (Java). DevBuddy does the measuring and the verdicts;
@@ -24,6 +25,10 @@ export const EVIDENCE_DIR = path.join(PERF_DIR, "evidence");
 export const APPROVAL_FILE = path.join(PERF_DIR, "approval.json");
 const MAX_LINES = 400;
 
+/** This CLI. `ctx-compile` is usually not on the PATH, so messages show a command that runs as it is. */
+export const CLI_PATH = path.join(path.dirname(fileURLToPath(import.meta.url)), "cli.js");
+export const cliCommand = (args: string): string => `node "${CLI_PATH}" ${args}`;
+
 // ---------- jar ----------
 
 /** Where devbuddy-agent.jar is: DEVBUDDY_JAR, else a sibling devbuddy checkout's build output. */
@@ -35,6 +40,8 @@ export function locateJar(env: NodeJS.ProcessEnv = process.env, extraCandidates:
     // packages/mcp-server/dist -> repo root -> ../devbuddy
     path.resolve(here, "../../../../devbuddy/agent/target/devbuddy-agent.jar"),
     path.resolve(process.cwd(), "../devbuddy/agent/target/devbuddy-agent.jar"),
+    // CTXbuddy as a folder inside the DevBuddy repo
+    path.resolve(here, "../../../../agent/target/devbuddy-agent.jar"),
   ].filter((c): c is string => !!c && c.trim() !== "");
   for (const c of candidates) {
     try {
@@ -44,6 +51,17 @@ export function locateJar(env: NodeJS.ProcessEnv = process.env, extraCandidates:
     }
   }
   return null;
+}
+
+/** DevBuddy's scanner, which makes the code map prove_fix needs. Built next to the agent jar. */
+export function locateRunnerJar(agentJar: string, env: NodeJS.ProcessEnv = process.env): string | null {
+  const jar = env.DEVBUDDY_RUNNER_JAR || path.resolve(path.dirname(agentJar), "../../runner/target/devbuddy-runner.jar");
+  return fs.existsSync(jar) ? jar : null;
+}
+
+/** The scan command that writes the code map with `page` on it. DevBuddy wants the map outside the repo. */
+export function scanArgs(runnerJar: string, repoPath: string, page: string, graph: string): string[] {
+  return ["-jar", runnerJar, "scan", repoPath, "--graph", graph, "--page", normalizePage(page)];
 }
 
 /**
@@ -113,7 +131,7 @@ export async function writeApproval(repoPath: string, endpoints: string[], hours
 export async function checkApproval(repoPath: string, pages: string[], now = new Date()): Promise<string | null> {
   const a = await readApproval(repoPath);
   if (!a) {
-    return `No approval found at ${APPROVAL_FILE}. Load runs need a person's go-ahead: run \`ctx-compile approve --repo <repo> --endpoint "<METHOD> <path>" --hours 8\` (or approve in the dashboard).`;
+    return `No approval found at ${APPROVAL_FILE}. Load runs need a person's go-ahead: ask them to run \`${cliCommand(`approve --repo "${path.resolve(repoPath)}" --endpoint "${pages[0] ?? "*"}" --hours 8`)}\`.`;
   }
   if (Date.parse(a.expiresAt) <= now.getTime()) {
     return `The approval in ${APPROVAL_FILE} expired at ${a.expiresAt}; approve again to continue.`;
@@ -144,6 +162,7 @@ export interface ProveInput {
   appReadyPath?: string;
   /** Wait for this text in the app's log before using it (e.g. a "data seeded" line). */
   appReadyLog?: string;
+  appReadyTimeoutS?: number;
   testCmd?: string;
   targetP95Ms?: number;
   /** A JSON request body file for the page (POST/PUT), relative to repoPath or absolute. */
@@ -170,6 +189,7 @@ export function proveArgs(jar: string, input: ProveInput): string[] {
   ];
   if (input.appReadyPath) args.push("--app-ready-path", input.appReadyPath);
   if (input.appReadyLog) args.push("--app-ready-log", input.appReadyLog);
+  if (input.appReadyTimeoutS) args.push("--app-ready-timeout-s", String(input.appReadyTimeoutS));
   if (input.testCmd) args.push("--test-cmd", input.testCmd);
   if (input.targetP95Ms !== undefined) args.push("--target-p95-ms", String(Math.round(input.targetP95Ms)));
   if (input.bodyFile) args.push("--body-file", path.resolve(input.repoPath, input.bodyFile));
@@ -200,8 +220,15 @@ export interface SpawnLike {
   (cmd: string, args: string[], opts: { cwd: string; env: NodeJS.ProcessEnv }): ChildProcess;
 }
 
-const defaultSpawn: SpawnLike = (cmd, args, opts) =>
-  spawn(cmd, args, { cwd: opts.cwd, env: opts.env, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+const defaultSpawn: SpawnLike = (cmd, args, opts) => {
+  const child = spawn(realJava(cmd), args, { cwd: opts.cwd, env: opts.env, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+  raisePriority(child.pid);
+  return child;
+};
+
+export function addNote(job: Job, note: string): void {
+  job.note = job.note ? `${job.note}; ${note}` : note;
+}
 
 export class JobManager {
   private jobs = new Map<string, Job>();
@@ -209,7 +236,9 @@ export class JobManager {
   constructor(
     private readonly spawnFn: SpawnLike = defaultSpawn,
     private readonly javaCmd: string = process.env.DEVBUDDY_JAVA || "java",
-    private readonly now: () => Date = () => new Date()
+    private readonly now: () => Date = () => new Date(),
+    /** Runs before each load test; a warning it returns is kept in the job's note. */
+    private readonly beforeLoad: (say: (line: string) => void) => Promise<string | null> = async () => null
   ) {}
 
   get(id: string): Job | undefined {
@@ -231,7 +260,9 @@ export class JobManager {
     repoPath: string,
     label: string,
     args: string[],
-    after?: (job: Job) => Promise<void>
+    after?: (job: Job) => Promise<void>,
+    /** A first java command that must succeed, such as making the code map. */
+    prepare?: string[]
   ): Job {
     const evidenceDir = ensurePerfDir(repoPath, "evidence");
     const job: Job = {
@@ -248,15 +279,6 @@ export class JobManager {
     const before = new Set(safeList(evidenceDir));
 
     const env = { ...devbuddyEnv(process.env), DEVBUDDY_EVIDENCE_DIR: evidenceDir };
-    let child: ChildProcess;
-    try {
-      child = this.spawnFn(this.javaCmd, args, { cwd: repoPath, env });
-    } catch (e) {
-      job.state = "failed";
-      job.note = `could not start java: ${(e as Error).message}`;
-      job.endedAt = this.now().toISOString();
-      return job;
-    }
     const push = (chunk: Buffer | string) => {
       for (const l of String(chunk).split(/\r?\n/)) {
         if (l.trim() === "") continue;
@@ -264,17 +286,29 @@ export class JobManager {
         if (job.lines.length > MAX_LINES) job.lines.splice(0, job.lines.length - MAX_LINES);
       }
     };
-    child.stdout?.on("data", push);
-    child.stderr?.on("data", push);
-    child.on("error", (e) => {
-      job.note = `could not start java: ${e.message}`;
-    });
-    child.on("close", async (code) => {
+    const run = (command: string[], closed: (code: number | null) => void) => {
+      let child: ChildProcess;
+      try {
+        child = this.spawnFn(this.javaCmd, command, { cwd: repoPath, env });
+      } catch (e) {
+        job.state = "failed";
+        job.note = `could not start java: ${(e as Error).message}`;
+        job.endedAt = this.now().toISOString();
+        return;
+      }
+      child.stdout?.on("data", push);
+      child.stderr?.on("data", push);
+      child.on("error", (e) => {
+        job.note = `could not start java: ${e.message}`;
+      });
+      child.on("close", closed);
+    };
+    const finish = async (code: number | null) => {
       job.exitCode = code;
       try {
         if (after) await after(job);
       } catch (e) {
-        job.note = `${job.note ? job.note + "; " : ""}after-run step failed: ${(e as Error).message}`;
+        addNote(job, `after-run step failed: ${(e as Error).message}`);
       }
       for (const f of safeList(evidenceDir)) {
         if (!before.has(f)) {
@@ -284,7 +318,22 @@ export class JobManager {
       }
       job.state = job.note?.startsWith("could not start") ? "failed" : finishedState(kind, code);
       job.endedAt = this.now().toISOString();
-    });
+    };
+    const load = async () => {
+      const warning = await this.beforeLoad(push).catch(() => null);
+      if (warning) addNote(job, warning);
+      run(args, finish);
+    };
+    if (!prepare) void load();
+    else {
+      run(prepare, (code) => {
+        if (code === 0) return void load();
+        job.note ??= "DevBuddy could not make the code map; see lastLines";
+        job.exitCode = code;
+        job.state = "failed";
+        job.endedAt = this.now().toISOString();
+      });
+    }
     return job;
   }
 }
@@ -404,16 +453,4 @@ export function packetWarnings(p: EvidencePacket): string[] {
     );
   }
   return out;
-}
-
-/**
- * A copy of devbuddy.yml with load.targetUsers set (DevBuddy's `test` steps up to that many users,
- * within its own caps: maxRequestsPerSecond, maxTotalMinutes, stop at stopErrorRate). The person's
- * config is not changed; the copy goes to .perf/configs.
- */
-export function withTargetUsers(yaml: string, users: number): string {
-  if (!Number.isInteger(users) || users < 1 || users > 10000) throw new Error("users must be a whole number from 1 to 10000");
-  const re = /^(\s*targetUsers:\s*)\d+/m;
-  if (!re.test(yaml)) throw new Error("the config has no load.targetUsers line; add one (see `devbuddy-agent init`)");
-  return yaml.replace(re, `$1${users}`);
 }

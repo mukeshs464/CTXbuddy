@@ -85,3 +85,20 @@ test("a rate report becomes one diagnosis packet per page", () => {
   assert.equal(ps[1].levels?.length, 1);
   assert.match(taskFromPacket(ps[0]), /1082 ms at 40 requests\/s/);
 });
+
+test("long row-count lists are shortened, short ones are kept", () => {
+  const rows = (after: number[]) => `[].items [${Array(12).fill(3).join(", ")}] -> [${after.join(", ")}]`;
+  const r = parseEvidencePacket({
+    schemaVersion: "1",
+    kind: "proof",
+    runId: "r",
+    createdAt: "2026-12-21T00:00:00Z",
+    endpoint: { method: "GET", path: "/a" },
+    correctness: { rowCountChanged: [rows([3, 3, 3, 3, 3, 3, 3, 1, 0, 0, 0, 0]), "[].tags [1, 2] -> [1, 1]"] },
+  });
+  assert.ok(r.ok);
+  assert.deepEqual(r.packet.correctness?.rowCountChanged, [
+    "[].items [3 (12 times)] -> [3 (7 times), 1, 0 (4 times)]",
+    "[].tags [1, 2] -> [1, 1]",
+  ]);
+});

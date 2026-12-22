@@ -7,9 +7,10 @@ import {
   capFormattedPacket,
   DEFAULT_INLINE_MAX_CHARS,
 } from "./packetCap.js";
+import { registerCodeTools } from "./codeTools.js";
 import { registerPerfTools } from "./perfTools.js";
 
-const compiler = new ContextCompiler();
+const compiler = new ContextCompiler({ diskCache: true });
 
 const server = new McpServer({
   name: "ctx-compile",
@@ -47,12 +48,12 @@ async function resolveSymbolForExpand(
 }
 
 function formatExpandedSymbol(sym: SymbolNode): string {
-  return `// [EXPANDED LEVEL 1] ${sym.filePath}:${sym.startLine}-${sym.endLine} | ${sym.qualifiedName} (${sym.tokensFull} tok)\n${sym.body}`;
+  return `// [full] ${sym.filePath}:${sym.startLine}-${sym.endLine} ${sym.qualifiedName}\n${sym.body}`;
 }
 
 server.tool(
   "compile_context",
-  "Compile a minimal, multi-resolution AST context packet (Full Body -> Smart Skeleton -> Signature -> Type Stub) for a coding task using Personalized PageRank over the codebase call/type/endpoint/git graph.",
+  "Get the code that matters for a task: the most relevant symbols in full, their neighbours as signatures. Call before reading or searching files.",
   {
     repoPath: z.string().describe("Absolute path to the repository root"),
     task: z.string().describe("Coding task, bug description, or feature prompt"),
@@ -70,7 +71,11 @@ server.tool(
     focusSymbols: z
       .array(z.string())
       .optional()
-      .describe("Optional symbol names to prioritize as PageRank seeds"),
+      .describe("Optional symbol names to prioritize"),
+    exclude: z
+      .array(z.string())
+      .optional()
+      .describe("Symbols (ids or names) already shown in this chat; they are not sent again"),
     maxChars: z
       .number()
       .int()
@@ -87,6 +92,7 @@ server.tool(
     tokenBudget,
     focusFiles,
     focusSymbols,
+    exclude,
     maxChars,
   }) => {
     const result = await compiler.compile(repoPath, {
@@ -94,6 +100,7 @@ server.tool(
       tokenBudget,
       focusFiles,
       focusSymbols,
+      excludeSymbols: exclude,
     });
 
     const capped = capFormattedPacket(
@@ -113,68 +120,8 @@ server.tool(
 );
 
 server.tool(
-  "expand_symbol",
-  "Expand a specific symbol (previously shown as a Tier 2 Signature or Tier 3 Type Stub) to its full Tier 1 source code.",
-  {
-    repoPath: z.string().describe("Absolute path to the repository root"),
-    symbolId: z
-      .string()
-      .optional()
-      .describe("Symbol ID (from compile_context output) or symbol name"),
-    symbolName: z
-      .string()
-      .optional()
-      .describe("Optional symbol name alias when symbolId is omitted"),
-    filePath: z
-      .string()
-      .optional()
-      .describe("Optional relative file path hint when looking up by symbolName"),
-  },
-  async ({ repoPath, symbolId, symbolName, filePath }) => {
-    const { target, symbol } = await resolveSymbolForExpand(repoPath, {
-      symbolId,
-      symbolName,
-      filePath,
-    });
-
-    if (!target) {
-      return {
-        content: [
-          {
-            type: "text",
-            text: "Either symbolId or symbolName is required.",
-          },
-        ],
-        isError: true,
-      };
-    }
-
-    if (!symbol) {
-      return {
-        content: [
-          {
-            type: "text",
-            text: `Symbol not found: ${target}`,
-          },
-        ],
-        isError: true,
-      };
-    }
-
-    return {
-      content: [
-        {
-          type: "text",
-          text: formatExpandedSymbol(symbol),
-        },
-      ],
-    };
-  }
-);
-
-server.tool(
   "expand_symbols",
-  "Batch-expand up to 6 symbols to their full Tier 1 source code in a single round-trip (faster and fewer turns than repeated expand_symbol or read_file calls).",
+  "Get the full source of 1 to 6 symbols in one call.",
   {
     repoPath: z.string().describe("Absolute path to the repository root"),
     symbols: z
@@ -294,7 +241,8 @@ server.tool(
   }
 );
 
-registerPerfTools(server);
+registerCodeTools(server, compiler);
+registerPerfTools(server, undefined, undefined, compiler);
 
 server.registerPrompt(
   "compile_for_task",
