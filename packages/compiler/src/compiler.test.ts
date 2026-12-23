@@ -496,3 +496,84 @@ test("ContextCompiler resolves mounted FastAPI APIRouter and include_router pref
     await fs.rm(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("ContextCompiler keeps a function the best match calls, even when its file is at the per-file cap", async () => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "ctx-per-file-cap-"));
+  try {
+    // A shared helper (wait, copy) is called by every db function, so it ranks above
+    // the one function the slow route really loops over.
+    await fs.writeFile(
+      path.join(tmpDir, "db.js"),
+      `const DELAY_MS = 5;
+const orders = [];
+const items = [];
+const products = [];
+const wait = () => new Promise((resolve) => setTimeout(resolve, DELAY_MS));
+const copy = (rows) => rows.map((row) => ({ ...row }));
+
+async function findOrders() {
+  await wait();
+  return copy(orders);
+}
+
+async function findItemsByOrder(orderId) {
+  await wait();
+  return copy(items.filter((item) => item.orderId === orderId));
+}
+
+async function findItemsByOrders(orderIds) {
+  await wait();
+  const ids = new Set(orderIds);
+  return copy(items.filter((item) => ids.has(item.orderId)));
+}
+
+async function findProducts() {
+  await wait();
+  return copy(products);
+}
+
+module.exports = { findOrders, findItemsByOrder, findItemsByOrders, findProducts };
+`
+    );
+    await fs.writeFile(
+      path.join(tmpDir, "server.js"),
+      `const express = require("express");
+const db = require("./db");
+const app = express();
+
+app.get("/health", (req, res) => {
+  res.json({ status: "ok" });
+});
+
+app.get("/api/products", async (req, res) => {
+  res.json(await db.findProducts());
+});
+
+app.get("/api/orders", async (req, res) => {
+  const orders = await db.findOrders();
+  const result = [];
+  for (const order of orders) {
+    const items = await db.findItemsByOrder(order.id);
+    result.push({ ...order, items });
+  }
+  res.json(result);
+});
+
+app.listen(3000);
+`
+    );
+
+    const compiler = new ContextCompiler();
+    const res = await compiler.compile(tmpDir, {
+      task: "Diagnose why the orders page (GET /api/orders) is slow",
+      tokenBudget: 4000,
+    });
+    const names = res.items.map((i) => i.name);
+    assert.ok(names.includes("GET /api/orders"), `route missing: ${names.join(", ")}`);
+    const looped = res.items.find((i) => i.name === "findItemsByOrder");
+    assert.ok(looped, `the function the route loops over must be sent: ${names.join(", ")}`);
+    assert.equal(looped.tier, 1, "its body is the evidence, so it is sent in full");
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});

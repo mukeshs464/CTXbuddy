@@ -90,6 +90,16 @@ export function packContext(
     }
   }
 
+  // What the best match calls directly is on the path the task asks about, so
+  // the per-file cap must not drop it in favour of a higher-ranked shared helper
+  // or an unrelated function in the same file.
+  const bestCallees = new Set<string>();
+  if (sorted.length > 0 && (blendedScores.get(sorted[0].id) ?? 0) > 0) {
+    for (const e of graph.outgoing.get(sorted[0].id) ?? []) {
+      if (e.kind === "calls" || e.kind === "calls_endpoint") bestCallees.add(e.to);
+    }
+  }
+
   const items: CompiledItem[] = [];
   const selectedIds = new Set<string>();
   const touchedFiles = new Set<string>();
@@ -136,7 +146,12 @@ export function packContext(
 
     // Per-file diversity cap so one service file cannot flood 19/24 slots
     const currentFileCount = fileCounts.get(sym.filePath) ?? 0;
-    if (!isFocusedFile && items.length >= 3 && currentFileCount >= maxPerFile) {
+    if (
+      !isFocusedFile &&
+      !bestCallees.has(sym.id) &&
+      items.length >= 3 &&
+      currentFileCount >= maxPerFile
+    ) {
       continue;
     }
 
@@ -152,9 +167,13 @@ export function packContext(
     }
 
     const memberAlreadySent = items.some((it) => contains(sym, it));
+    const isTypeOnly =
+      sym.kind === "interface" || sym.kind === "type" || sym.kind === "enum";
     const desiredTier = memberAlreadySent
       ? 2
-      : chooseDesiredTier(sym, i, topSeedIds, normScore);
+      : bestCallees.has(sym.id) && !isTypeOnly
+        ? 1
+        : chooseDesiredTier(sym, i, topSeedIds, normScore);
     const headerTokens = countTokens(
       `${itemHeader({ ...sym, name: sym.qualifiedName, tier: desiredTier })}\n\n`
     );
