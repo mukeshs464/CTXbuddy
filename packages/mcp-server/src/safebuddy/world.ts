@@ -162,6 +162,14 @@ export class World {
     return this.lists.get(`${who} ${path}`);
   }
 
+  /** Every page that was opened, with its answer. */
+  *allSeen(): Generator<{ who: Who; path: string; answer: Answer }> {
+    for (const [key, answer] of this.lists) {
+      const at = key.indexOf(" ");
+      yield { who: key.slice(0, at) as Who, path: key.slice(at + 1), answer };
+    }
+  }
+
   private findRoles(): void {
     this.roleFields = [];
     if (!this.has("admin") || !this.has("b")) return;

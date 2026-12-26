@@ -31,6 +31,9 @@ async function tablesOf(file: string): Promise<string | null> {
   }
 }
 
+/** The app cannot be installed, filled or started. In a proof, that is what the fix broke. */
+export class DoesNotRun extends Error {}
+
 /** The user's app, started from a temporary copy with test data. */
 export class TestApp {
   private stop?: () => Promise<void>;
@@ -58,13 +61,23 @@ export class TestApp {
     if (install) {
       say(`Installing the copy's packages: ${install}`);
       // The only step with a network connection, and without anything from safebuddy.yml.
-      if ((await runCommand(install, dir, app.baseEnv(), app.collect)) !== 0) throw new Error(`${install} failed:\n${app.tail()}`);
+      if ((await runCommand(install, dir, app.baseEnv(), app.collect)) !== 0) throw new DoesNotRun(`${install} failed:\n${app.tail()}`);
     }
     await app.start(data);
     return app;
   }
 
+  /** What it printed since `listen`. */
+  private heard = "";
+
+  /** From now on; the function it returns gives everything printed until then. */
+  listen(): () => string {
+    this.heard = "";
+    return () => this.heard;
+  }
+
   private collect = (text: string): void => {
+    this.heard = (this.heard + text).slice(-2_000_000);
     this.output = (this.output + text).slice(-500_000);
   };
 
@@ -128,7 +141,7 @@ export class TestApp {
       fs.copyFileSync(this.filled, file);
     } else if (setup) {
       const code = await runCommand(localScript(setup, this.dir), this.dir, this.env(), this.collect);
-      if (code !== 0) throw new Error(`setup failed (${setup}):\n${this.tail()}`);
+      if (code !== 0) throw new DoesNotRun(`setup failed (${setup}):\n${this.tail()}`);
       if (file && fs.existsSync(file)) {
         const tables = data ? await tablesOf(file) : null;
         this.sharesData = data !== undefined && tables !== null && tables === (await tablesOf(data));
@@ -147,7 +160,7 @@ export class TestApp {
         onOutput: this.collect,
       });
     } catch (e) {
-      throw new Error(`${(e as Error).message}. Last output:\n${this.tail()}`);
+      throw new DoesNotRun(`${(e as Error).message}. Last output:\n${this.tail()}`);
     }
     const guarded = fs.existsSync(this.guardFile)
       ? fs.readFileSync(this.guardFile, "utf-8").split("\n").some((l) => l && !PACKAGE_MANAGER.test(l))

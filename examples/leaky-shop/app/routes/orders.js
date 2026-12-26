@@ -1,6 +1,7 @@
 const express = require('express');
 const { all, one, run } = require('../db');
 const { requireLogin } = require('../auth');
+const { sendMail } = require('../mail');
 
 const router = express.Router();
 router.use(requireLogin);
@@ -12,6 +13,7 @@ router.get('/', (req, res) => {
 router.post('/', (req, res) => {
   const note = String(req.body?.note ?? '');
   const { lastInsertRowid } = run('INSERT INTO orders (user_id, note, total_cents) VALUES (?, ?, 0)', req.user.id, note);
+  sendMail(req.user.email, `Order ${lastInsertRowid} is on its way`);
   res.status(201).json(one('SELECT * FROM orders WHERE id = ?', lastInsertRowid));
 });
 

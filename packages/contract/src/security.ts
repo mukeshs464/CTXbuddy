@@ -7,6 +7,9 @@ export type SecurityResult = (typeof SECURITY_RESULTS)[number];
 export const FIX_VERDICTS = ["CLOSED", "STILL OPEN", "BROKE SOMETHING", "NOT PROVEN"] as const;
 export type FixVerdict = (typeof FIX_VERDICTS)[number];
 
+export const SEVERITIES = ["high", "medium", "low"] as const;
+export type Severity = (typeof SEVERITIES)[number];
+
 const proof = z.object({
   /** Who sent it: "nobody", "user B", ... Never a cookie or token. */
   as: z.string(),
@@ -29,6 +32,8 @@ const finding = z.object({
   line: z.number().int().optional(),
   result: z.enum(SECURITY_RESULTS),
   reason: z.string(),
+  /** How much harm it can do; absent means high. */
+  severity: z.enum(SEVERITIES).optional(),
   /** Holes with the same cause are fixed together. */
   cause: z.string(),
   proof: proof.optional(),

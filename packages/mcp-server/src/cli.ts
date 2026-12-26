@@ -321,7 +321,8 @@ async function main(): Promise<void> {
         "  ctx-compile filters [trust|untrust] [project folder]",
         "  <command> 2>&1 | ctx-compile filters try -- <command>",
         "  ctx-compile init [--target antigravity|claude|cursor|all] [--dry-run] [--config-path <path>]",
-        "  ctx-compile safebuddy [map|approve] [project folder] [--ref <branch>] [--hours 8]",
+        "  ctx-compile safebuddy [map|approve|code] [project folder] [--ref <branch>] [--hours 8]",
+        "  ctx-compile safebuddy site <website address>",
         '  ctx-compile safebuddy accept <hole id> --because "<reason>" [project folder]',
         '  ctx-compile approve [--repo <path>] --endpoint "<METHOD> <path>|*" [--endpoint ...] [--hours 8]',
       ].join("\n")

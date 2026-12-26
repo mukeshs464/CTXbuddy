@@ -7,8 +7,10 @@ import { copyAt } from "../proofBase.js";
 import { accessTable, toAccessRow, type Row } from "./access.js";
 import { ACCESS_CHECKS } from "./checks/access.js";
 import { findingOf, type Check } from "./checks/check.js";
+import { lookAtCode } from "./code/look.js";
 import type { SafeConfig } from "./config.js";
 import { atOnce } from "./pool.js";
+import { settingsFindings } from "./site/app.js";
 import { findPages } from "./surface.js";
 import { TestApp } from "./testApp.js";
 import { World } from "./world.js";
@@ -18,8 +20,8 @@ export const CHECKS: Check[] = ACCESS_CHECKS;
 /** Said in every report until these attacks exist, so that a clean table is not read as "everything is safe". */
 export const NOT_COVERED = [
   "input: SQL injection, XSS, wrong or very long values, uploads, reading files, calling internal addresses",
-  "accounts: CSRF, CORS, rate limits, sessions after logout, how passwords are stored",
-  "secrets in code and Git history, known problems in libraries, HTTPS and security headers",
+  "accounts: CSRF, rate limits, sessions after logout, how passwords are stored",
+  "HTTPS on the real address: `safebuddy site <address>` looks at that",
   "money and data: prices, webhooks, encryption, database permissions",
 ];
 
@@ -84,8 +86,14 @@ export function newRunId(kind: string, now = new Date()): string {
 
 export async function runCheck(o: { repoPath: string; cfg: SafeConfig; compiler: ContextCompiler; say: Say; ref?: string }): Promise<SecurityReport> {
   const commit = commitOf(o.repoPath, o.ref);
+  o.say("Looking for keys in the code and its Git history, and for old libraries");
+  const reading = lookAtCode({ repoPath: o.repoPath, commit, askPublicList: o.cfg.libraries, history: true });
+  reading.catch(() => {}); // when the app fails first, that is the error to report
   return withApp({ ...o, commit }, async (world) => {
-    const findings = await attackAll(world, o.say);
+    const settings = await settingsFindings(world);
+    const attacks = await attackAll(world, o.say);
+    const code = await reading;
+    const findings = [...attacks, ...settings, ...code.findings];
     const now = new Date();
     return {
       schemaVersion: "1" as const,
@@ -96,7 +104,26 @@ export async function runCheck(o: { repoPath: string; cfg: SafeConfig; compiler:
       access: world.rows.map(toAccessRow),
       findings,
       notCovered: NOT_COVERED,
-      notes: world.notes,
+      notes: [...world.notes, ...code.notes],
     };
   });
+}
+
+/** Only the checks that read: keys and libraries. Nothing is started, so no settings and no approval are needed. */
+export async function runCodeCheck(o: { repoPath: string; say: Say; askPublicList: boolean; ref?: string }): Promise<SecurityReport> {
+  const commit = commitOf(o.repoPath, o.ref);
+  o.say("Looking for keys in the code and its Git history, and for old libraries");
+  const { findings, notes } = await lookAtCode({ ...o, commit, history: true });
+  const now = new Date();
+  return {
+    schemaVersion: "1",
+    kind: "check",
+    runId: newRunId("code", now),
+    createdAt: now.toISOString(),
+    commit,
+    access: [],
+    findings,
+    notCovered: ["everything that needs the running app: who may open what, headers, cookies, other websites, logs", ...NOT_COVERED],
+    notes,
+  };
 }

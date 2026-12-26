@@ -13,9 +13,25 @@ It never says that an app is 100% safe. It says what it attacked, what happened,
 | Admin | A normal user opens and uses admin pages | 8.2.1 |
 | Own role | A user adds `role: admin` and similar fields to their own requests | 8.2.3 |
 
-Not built yet: SQL injection, scripts in pages (XSS), forged requests (CSRF), rate limits, secrets, libraries, headers, payments and webhooks. Every report lists them as not covered.
+These read and attack nothing:
 
-It works with Node and Python apps. It finds the pages of Express, FastAPI, Flask and Django.
+| Check | What it looks at | ASVS 5.0 |
+|---|---|---|
+| Keys | Keys and passwords in the code, in files sent to browsers, in `.env` in Git, and in the Git history. The report names the place and never the key. Keys are never tried out | 13.3.1 |
+| Libraries | The exact versions in the lock files, compared with [osv.dev](https://osv.dev), a public list of known problems | 15.2.1 |
+| Headers | Content-Security-Policy, framing, `nosniff`, HTTPS only, version of the server | 3.4.x, 13.4.6 |
+| Cookies | HttpOnly, SameSite and Secure on cookies that log somebody in | 3.3.4 |
+| Other websites | Whether a made-up website may read a visitor's private answers (CORS) | 3.4.2 |
+| Files | Whether the app gives out its own code, settings or database | 13.4.1 |
+| Logs | Whether a password or session is written to the app's output or its `.log` files | 16.2.5 |
+
+Not built yet: SQL injection, scripts in pages (XSS), forged requests (CSRF), rate limits, sessions after logout, how passwords are stored, payments and webhooks. Every report lists them as not covered.
+
+It works with Node and Python apps. It finds the pages of Express, FastAPI, Flask and Django. The keys check reads any language.
+
+**Libraries.** Only names and versions of public libraries are sent to osv.dev. `libraries: false` in `safebuddy.yml` turns that off. A known problem in a library does not say whether *your* app can be attacked through it. A library that is only used for development is reported as POSSIBLE. SafeBuddy reads the lists of npm, yarn, pnpm, pip, poetry, uv and Pipenv itself. For Java, Go, Rust, Ruby and PHP it needs OSV-Scanner.
+
+**Two programs make it better, and neither is required:** [Gitleaks](https://github.com/gitleaks/gitleaks) knows more kinds of keys, and [OSV-Scanner](https://github.com/google/osv-scanner) reads more languages. Put them on the PATH, or in a folder named in `SAFEBUDDY_TOOLS`. Every report says what was used.
 
 ## Use it
 
@@ -29,13 +45,25 @@ It works with Node and Python apps. It finds the pages of Express, FastAPI, Flas
 
 4. In Claude: *"Use SafeBuddy on this project."* Without Claude: `cli.js safebuddy <project folder>`.
 
+Only the keys and libraries, without starting the app: `cli.js safebuddy code <project folder>`. This needs no `safebuddy.yml` and no approval.
+
 `cli.js safebuddy map <project folder>` only shows the pages and who may use them; it starts no app. For Django it loads the project's code to ask for its pages.
+
+## Only a website address
+
+```bash
+node packages/mcp-server/dist/cli.js safebuddy site https://example.com
+```
+
+This is a light check: at most 5 pages and 8 scripts, opened like a normal visitor with a pause in between. It looks at HTTPS and its certificate, headers, cookies, other websites, keys in public files, and library versions that the site shows. It sends no attack, and there is no switch for that: attacking somebody else's website can be illegal.
+
+For your own site it opens up to 30 pages, once you publish the code it gives you at `/.well-known/safebuddy-verify.txt`. Attacks still run only on a copy on this computer. Addresses inside a private network are refused.
 
 ## Results
 
 | Result | Meaning |
 |---|---|
-| HOLE PROVEN | The attack worked. The request and the answer are in the report |
+| HOLE PROVEN | The attack worked, or the answer or the code itself shows the problem, such as a missing header or a key. The report has the proof, and says whether it is high, medium or low |
 | POSSIBLE | It worked, but only a person can say whether that is wrong |
 | SAFE | The attack was refused, and the same request still worked for the right user |
 | NOT CHECKED | It could not be tested, with the reason |
@@ -88,6 +116,8 @@ bodies:                      # a valid request for a page, when SafeBuddy cannot
   POST /api/admin/products: { name: "{marker}", priceCents: 500 }
 ```
 
+`libraries: false` turns the question to osv.dev off.
+
 Only `database` is required, but without two users most checks end as NOT CHECKED.
 
 ## Safety rules
@@ -97,7 +127,11 @@ Only `database` is required, but without two users most checks end as NOT CHECKE
 - The app cannot reach other computers while it runs, so no real email, payment or webhook goes out. It also cannot reach other databases on this computer. If this block does not load, no attack is sent.
 - The app sees only the settings in `safebuddy.yml`, not yours. A key that looks live stops the run.
 - A person must allow it. The approval ends after 8 hours (72 at most), and at once when the start command, the setup or the database changes.
-- Reports stay in `.perf/security/`. Emails, passwords and tokens in answers are hidden.
+- Reports stay in `.perf/security/`. Emails, passwords and tokens in answers are hidden, and so are keys found in the code, also in what Claude gets.
+
+A key that was in Git stays in its history, also after the fix. Replace it where it was made; only you can do that.
+
+The proof of a key fix also finds a key that was moved, cut in two, or written backwards, in base64 or in hex. It does not find a key that is hidden in another way.
 
 The block has limits:
 - It covers the network functions of Node and Python. Drivers written in C, such as `psycopg2`, and other programs that the app starts do not go through it. For those, only the hidden settings protect you, so an address or key written in the code itself still works. Take it out of the code first.
@@ -109,7 +143,7 @@ The block has limits:
 node packages/mcp-server/dist/cli.js safebuddy accept <hole id> --because "only used inside the office" <project folder>
 ```
 
-Only a person can do this. Later reports still show the hole, with the reason.
+This also works for a POSSIBLE result. Only a person can do this. Later reports still show the hole, with the reason.
 
 ## How we test SafeBuddy
 
@@ -128,5 +162,7 @@ We read these projects for ideas and wrote our own code; nothing is copied from 
 |---|---|
 | Autorize (Burp add-on) | Send the same request as nobody, as another user and as an admin |
 | Strix, Shannon | Report only what an attack proved. For a fix: is the hole closed, and does normal use still work? |
+| Gitleaks, OSV-Scanner | Which files to read for keys and versions. Used as separate programs, if you have them |
+| MDN HTTP Observatory | Which headers and cookie settings matter |
 | OWASP ASVS 5.0 | The numbers on each check |
 | OWASP Web Security Testing Guide | Variations of an attack on somebody else's items |

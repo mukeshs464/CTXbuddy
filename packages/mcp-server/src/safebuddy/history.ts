@@ -57,6 +57,12 @@ export function withReport(old: History, report: SecurityReport): History {
       known.lastSeen = report.createdAt;
     } else if (known?.state === "open" && (f.result === "SAFE" || f.result === "DOESN'T APPLY")) known.state = "closed";
   }
+  // Keys and libraries are listed only where there is a problem: one that is no longer listed is gone.
+  for (const check of ["leaked-key", "old-library"]) {
+    const mine = report.findings.filter((f) => f.check === check);
+    if (mine.length === 0 || mine.some((f) => f.result === "NOT CHECKED")) continue;
+    for (const h of holes.values()) if (h.check === check && h.state === "open" && !mine.some((f) => f.id === h.id)) h.state = "closed";
+  }
   return { ...old, holes: [...holes.values()] };
 }
 
@@ -65,10 +71,15 @@ export function withTry(old: History, cause: string, verdict: FixVerdict): Histo
 }
 
 /** The person's decision to live with a hole. */
-export function accept(repoPath: string, id: string, why: string): HoleRecord {
+export function accept(repoPath: string, id: string, why: string, report?: SecurityReport | null): HoleRecord {
   if (!why.trim()) throw new Error("Say why this hole is accepted.");
   const h = readHistory(repoPath);
-  const hole = h.holes.find((x) => x.id === id);
+  let hole = h.holes.find((x) => x.id === id);
+  const possible = report?.findings.find((f) => f.id === id && f.result === "POSSIBLE");
+  if (!hole && possible && report) {
+    hole = { id, check: possible.check, page: possible.page, state: "accepted", firstSeen: report.createdAt, lastSeen: report.createdAt, cameBack: 0 };
+    h.holes.push(hole);
+  }
   if (!hole) throw new Error(`No hole with the id ${id}. Known: ${h.holes.map((x) => x.id).join(", ") || "none"}.`);
   hole.state = "accepted";
   hole.acceptedBecause = why.trim();

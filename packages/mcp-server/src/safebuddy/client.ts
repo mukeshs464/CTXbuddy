@@ -26,6 +26,8 @@ export interface Send {
 export class Visitor {
   readonly cookies = new Map<string, string>();
   token?: string;
+  /** The answer to the login, for the cookies it sets. */
+  welcome?: Answer;
 
   constructor(
     readonly name: string,
@@ -141,6 +143,7 @@ export async function logIn(name: string, port: number, login: LoginConfig, user
   const before = JSON.stringify([...v.cookies]);
   const [method, ...rest] = login.request.split(" ");
   const res = await v.send(method, rest.join(" "), { body, as: login.send });
+  v.welcome = res;
   if (login.token) {
     const token = field(res.json, login.token);
     if (typeof token !== "string" || !token) throw new Error(`login as ${name} failed: no "${login.token}" in the answer (status ${res.status})`);

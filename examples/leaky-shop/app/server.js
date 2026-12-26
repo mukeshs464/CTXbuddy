@@ -1,4 +1,6 @@
+const path = require('node:path');
 const express = require('express');
+const { sortBy } = require('lodash');
 const { loadUser, login } = require('./auth');
 const { all } = require('./db');
 const orders = require('./routes/orders');
@@ -8,6 +10,15 @@ const admin = require('./routes/admin');
 const app = express();
 app.use(express.json());
 app.use(loadUser);
+app.use((req, res, next) => {
+  if (req.headers.origin) res.set({ 'Access-Control-Allow-Origin': req.headers.origin, 'Access-Control-Allow-Credentials': 'true' });
+  next();
+});
+app.use(express.static(__dirname));
+
+app.get('/', (req, res) => {
+  res.sendFile(path.join(__dirname, 'public', 'shop.html'));
+});
 
 app.get('/health', (req, res) => {
   res.json({ status: 'ok' });
@@ -15,13 +26,14 @@ app.get('/health', (req, res) => {
 
 app.post('/api/login', (req, res) => {
   const token = login(req.body?.name, req.body?.password);
+  console.log('login', JSON.stringify(req.body));
   if (!token) return res.status(401).json({ error: 'wrong name or password' });
-  res.setHeader('Set-Cookie', `sid=${token}; HttpOnly; SameSite=Lax; Path=/`);
+  res.setHeader('Set-Cookie', `sid=${token}; SameSite=Lax; Path=/`);
   res.json({ ok: true });
 });
 
 app.get('/api/products', (req, res) => {
-  res.json(all('SELECT * FROM products'));
+  res.json(sortBy(all('SELECT * FROM products'), 'id'));
 });
 
 // Public on purpose: reviews show their author's name.

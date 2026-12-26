@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { SecurityFinding, SecurityProof } from "@ctx-compile/contract";
+import type { SecurityFinding, SecurityProof, SecurityResult, Severity } from "@ctx-compile/contract";
 import type { Row } from "../access.js";
 import { hidePrivate } from "../answers.js";
 import type { Answer } from "../client.js";
@@ -35,6 +35,23 @@ export function findingOf(check: Check, row: Row, o: Outcome): SecurityFinding {
     cause: `${cause}:${page.file ?? page.path}`,
     ...(o.proof ? { proof: o.proof } : {}),
   };
+}
+
+/** A finding about the whole project or site. `place` is what stands where others have their page. */
+export function projectFinding(o: {
+  check: string;
+  asvs: string;
+  place: string;
+  result: SecurityResult;
+  reason: string;
+  cause: string;
+  severity?: Severity;
+  file?: string;
+  line?: number;
+  proof?: SecurityProof;
+}): SecurityFinding {
+  const { place, ...rest } = o;
+  return { id: createHash("sha256").update(`${o.check} ${place}`).digest("hex").slice(0, 10), page: place, ...rest };
 }
 
 export function proofOf(who: Who, request: string, got: Answer, right?: { who: Who; answer: Answer }): SecurityProof {

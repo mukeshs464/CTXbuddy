@@ -19,7 +19,7 @@ after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retry
 
 test("the planted holes are found, a packet names the cause, and fixes get the right verdicts", async () => {
   const load = (file: string) => import(pathToFileURL(path.join(SHOP, file)).href);
-  const { HOLES } = (await load("fixes.mjs")) as { HOLES: string[] };
+  const { HOLES, KEY } = (await load("fixes.mjs")) as { HOLES: string[]; KEY: string };
   const { makeRepo } = (await load("make-repo.mjs")) as { makeRepo(dir: string): void };
   // Two repositories on two ports, so that the proofs can run at the same time.
   const [one, two] = [3461, 3462].map((port) => {
@@ -27,18 +27,25 @@ test("the planted holes are found, a packet names the cause, and fixes get the r
     makeRepo(repoPath);
     const cfg = readSafeConfig(repoPath);
     cfg.app.port = port;
+    cfg.libraries = false; // the tests need no internet; score.mjs checks the old library
     return { repoPath, cfg, compiler: new ContextCompiler(), say: () => {} };
   });
 
   const found = await runCheck(one);
   const proven = found.findings.filter((f) => f.result === "HOLE PROVEN").map((f) => `${f.check} ${f.page}`);
-  assert.deepEqual(proven.sort(), [...HOLES].sort());
+  assert.deepEqual(proven.sort(), HOLES.filter((h) => !h.startsWith("old-library")).sort());
   assert.doesNotMatch(JSON.stringify(found), /asha-test-pass|sid=/);
+  assert.ok(!JSON.stringify(found).includes(KEY), "a found key is never written down");
+  assert.ok(found.findings.some((f) => f.check === "key-in-history" && f.result === "POSSIBLE" && f.page.startsWith("deploy.js")));
 
   const cause = "owner-only:routes/orders.js";
   const packet = await fixPacket({ repoDir: one.repoPath, report: found, cause, pages: (await findPages(one.compiler, one.cfg, one.repoPath, one.repoPath, {})).pages, compiler: one.compiler });
   assert.match(packet, /GET \/api\/orders\/:id \(routes\/orders\.js:\d+\)/);
   assert.match(packet, /do it this project's way\n### GET \/api\/account\/invoices\/:id/);
+
+  const keyPacket = await fixPacket({ repoDir: one.repoPath, report: found, cause: "leaked-key:mail.js", pages: [], compiler: one.compiler });
+  assert.match(keyPacket, /const KEY = '<hidden key>'/);
+  assert.ok(!keyPacket.includes(KEY.slice(8)));
 
   const [good, half] = await Promise.all([
     proveFix({ ...one, found, cause, ref: "good/orders" }),
@@ -47,6 +54,14 @@ test("the planted holes are found, a packet names the cause, and fixes get the r
   assert.equal(good.proof?.verdict, "CLOSED", good.proof?.reasons.join("\n"));
   assert.equal(good.proof?.tests, "pass before, pass after");
   assert.equal(half.proof?.verdict, "STILL OPEN");
+
+  const [headers, hidden] = await Promise.all([
+    proveFix({ ...one, found, cause: "security-headers:app", ref: "wrong/headers-block-shop" }),
+    proveFix({ ...two, found, cause: "leaked-key:mail.js", ref: "wrong/key-hidden" }),
+  ]);
+  assert.equal(headers.proof?.verdict, "BROKE SOMETHING");
+  assert.match(headers.proof!.reasons.join(), /blocks the script \/public\/shop\.js/);
+  assert.equal(hidden.proof?.verdict, "STILL OPEN");
 
   for (const { repoPath } of [one, two]) {
     const git = (...args: string[]) => execFileSync("git", args, { cwd: repoPath, encoding: "utf-8" }).trim();

@@ -48,11 +48,13 @@ export interface SafeConfig {
   bodies: Record<string, unknown>;
   only: string[];
   skip: string[];
+  /** False: names and versions of libraries are not sent to the public list. */
+  libraries: boolean;
 }
 
 type Section = Record<string, unknown>;
 const isSection = (v: unknown): v is Section => typeof v === "object" && v !== null && !Array.isArray(v);
-const KNOWN = ["app", "database", "setup", "env", "users", "login", "make", "access", "bodies", "pages"];
+const KNOWN = ["app", "database", "setup", "env", "users", "login", "make", "access", "bodies", "pages", "libraries"];
 
 /** Keys that work on real money or real accounts. A run with one of these stops. */
 const LIVE_KEY = /\b(?:[sr]k_live_|rzp_live_|whsec_live|AKIA[0-9A-Z]{16}\b|ghp_\w{30}|xox[bp]-\d)/;
@@ -172,7 +174,18 @@ export function readSafeConfig(repoPath: string, name = CONFIG_NAME): SafeConfig
     bodies: Object.fromEntries(Object.entries(isSection(root.bodies) ? root.bodies : {}).map(([p, b]) => [normalizePage(p), b])),
     only: list(pages.only),
     skip: list(pages.skip),
+    libraries: root.libraries !== false,
   };
+}
+
+/** The one setting that also counts without a test database: may library names be sent to the public list? */
+export function mayAskPublicList(repoPath: string, name = CONFIG_NAME): boolean {
+  try {
+    return (parse(fs.readFileSync(path.resolve(repoPath, name), "utf-8")) as Section | null)?.libraries !== false;
+  } catch (e) {
+    // A file that cannot be read may say no.
+    return (e as NodeJS.ErrnoException).code === "ENOENT";
+  }
 }
 
 /** `* /admin/*` and `/admin/*` mean every method. */

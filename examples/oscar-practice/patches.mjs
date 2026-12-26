@@ -18,6 +18,9 @@ export const PLANTED = [
   [DASHBOARD, stats(ADMINS), stats('["is_active"]')],
 ];
 
+/** The demo shop in the repository sends no such header; every shop sets its own. Not planted by us. */
+export const KNOWN = ["security-headers Content-Security-Policy"];
+
 export const HOLES = [
   "owner-only GET /en-gb/accounts/orders/:order_number/",
   "owner-only GET /en-gb/accounts/addresses/:pk/delete/",

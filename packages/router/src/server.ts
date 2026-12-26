@@ -306,6 +306,7 @@ export function createRouterServer(
 
   const server = http.createServer(async (req, res) => {
     setCorsHeaders(res, originAllowed(req, access) ? req.headers.origin : undefined);
+    res.setHeader("X-Content-Type-Options", "nosniff");
 
     const method = req.method ?? "GET";
     const url = new URL(req.url ?? "/", "http://localhost");
