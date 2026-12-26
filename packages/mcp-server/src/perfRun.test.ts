@@ -30,6 +30,14 @@ function project(files: Record<string, string>): string {
   return dir;
 }
 
+/** The same project, opened through a link to its folder. */
+function linked(dir: string): string {
+  const link = `${dir}-link`;
+  fs.symlinkSync(dir, link, "junction");
+  made.push(link);
+  return link;
+}
+
 const detect = (dir: string) => detectProject(dir, new ContextCompiler());
 
 test("setup's config fits Express, FastAPI, Flask in a sub folder, and Spring", async () => {
@@ -136,10 +144,11 @@ test("a traced request names the function that runs in a loop, for CommonJS and 
   ];
   for (const [i, files] of variants.entries()) {
     const port = await freePort();
-    const dir = project({
+    const real = project({
       ...files,
       "devbuddy.yml": `target: {port: ${port}}\nstart: {command: node server.js}\nready: {healthUrl: /health, timeoutSeconds: 20}\n`,
     });
+    const dir = i === 0 ? linked(real) : real;
     process.env.PORT = String(port);
     try {
       const traces = await tracePages(readAppConfig(path.join(dir, "devbuddy.yml")), dir, ["GET /orders", "POST /x"], "t1");
@@ -205,10 +214,11 @@ async def orders():
   ];
   for (const [files, command, text, symbol] of variants) {
     const port = await freePort();
-    const dir = project({
+    const real = project({
       ...files,
       "devbuddy.yml": `target: {port: ${port}}\nstart: {command: ${command(port)}}\nready: {healthUrl: /health, timeoutSeconds: 30}\n`,
     });
+    const dir = files["app.py"] ? linked(real) : real;
     const traces = await tracePages(readAppConfig(path.join(dir, "devbuddy.yml")), dir, ["GET /orders"], "t1");
     const cause = findCause(traces.get("GET /orders"), [{ call: "store.find_items", name: "find_items", line: 13, filePath: "main.py" }]);
     assert.match(cause?.text ?? "", text);
