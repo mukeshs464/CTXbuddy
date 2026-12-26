@@ -1,0 +1,35 @@
+/** Makes a Git repository of the shop, with one branch per fix: `node make-repo.mjs <new folder>` */
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { FIXES } from "./fixes.mjs";
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+
+export function makeRepo(dir) {
+  if (fs.existsSync(dir) && fs.readdirSync(dir).length > 0) throw new Error(`${dir} is not empty`);
+  fs.cpSync(path.join(HERE, "app"), dir, { recursive: true, filter: (f) => !/node_modules|\.db$|[\\/]\.perf/.test(f) });
+  const git = (...args) =>
+    execFileSync("git", ["-c", "user.name=leaky-shop", "-c", "user.email=shop@example.test", "-c", "core.autocrlf=false", "-c", "commit.gpgsign=false", ...args], { cwd: dir, stdio: ["ignore", "ignore", "pipe"] });
+  git("init", "-q", "-b", "main");
+  git("add", "-A");
+  git("commit", "-qm", "leaky-shop, with planted holes");
+  for (const fix of FIXES) {
+    git("checkout", "-q", "-b", fix.branch, "main");
+    for (const [file, from, to] of fix.edits) {
+      const at = path.join(dir, file);
+      const text = fs.readFileSync(at, "utf-8").replace(/\r\n/g, "\n");
+      if (!text.includes(from)) throw new Error(`${fix.branch}: "${from}" is not in ${file}`);
+      fs.writeFileSync(at, text.replace(from, () => to));
+    }
+    git("commit", "-qam", fix.branch);
+  }
+  git("checkout", "-q", "main");
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  if (!process.argv[2]) throw new Error("node make-repo.mjs <new folder>");
+  makeRepo(path.resolve(process.argv[2]));
+  console.log(`Made ${path.resolve(process.argv[2])}`);
+}

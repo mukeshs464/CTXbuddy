@@ -236,6 +236,9 @@ Costs from Claude Code's logs use API list prices, like `report`; a `+` means th
 | `prove_fix` | Needs only the project, the endpoint and the branch with the fix, all committed. "Before" is the open commit; when the fix branch itself is open, it is the commit where that branch left `main`. It starts both versions in separate copies, compares load results, answers and tests, and code gives the verdict: `PROVEN`, `IMPROVED`, `NO REAL CHANGE`, `WORSE` or `BROKE SOMETHING`. |
 | `job_status` | Waits for a run and returns the result. |
 
+#### SafeBuddy: security
+SafeBuddy attacks a copy of the project's own app on this computer, gives each proven hole to Claude, and repeats the attack to prove the fix. Today it checks access: login, owner, admin and own role. In Claude: *"Use SafeBuddy on this project."* What it needs, what it does not check and its safety rules: [docs/SAFEBUDDY.md](docs/SAFEBUDDY.md).
+
 You can also compile context directly from the CLI:
 
 ```bash
@@ -300,6 +303,7 @@ Or enable automated Pull Request comments via [.github/workflows/ctx-pr-bot.yml]
 │   └── pr-bot/        # @ctx-compile/pr-bot — PR diff blast-radius analyzer and idempotent GitHub comment poster
 ├── apps/
 │   └── web/           # React 19 + Vite + Tailwind + React Flow dashboard (Simple, Compare, Pro, Workspaces, Connect Agent) + vercel.json
+├── examples/          # Practice apps with planted holes that test SafeBuddy
 ├── benchmarks/        # Synthetic TS/Python microservice fixtures, 10-task benchmark suite, REPORT.md & results.json
 ├── scripts/
 │   └── dev.mjs        # One-command full-stack launcher (`npm run dev` / `node scripts/dev.mjs --check`)
