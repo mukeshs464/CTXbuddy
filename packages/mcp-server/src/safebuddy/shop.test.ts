@@ -63,6 +63,15 @@ test("the planted holes are found, a packet names the cause, and fixes get the r
   assert.match(headers.proof!.reasons.join(), /blocks the script \/public\/shop\.js/);
   assert.equal(hidden.proof?.verdict, "STILL OPEN");
 
+  const [signature, cards] = await Promise.all([
+    proveFix({ ...one, found, cause: "webhook-signature:routes/webhooks.js", ref: "wrong/signature-other-name" }),
+    proveFix({ ...two, found, cause: "plain-data:cards", ref: "wrong/cards-base64" }),
+  ]);
+  assert.equal(signature.proof?.verdict, "BROKE SOMETHING");
+  assert.match(signature.proof!.reasons.join(), /a rightly signed message to POST \/api\/webhooks\/payment no longer does anything/);
+  assert.equal(cards.proof?.verdict, "STILL OPEN");
+  assert.doesNotMatch(JSON.stringify([found, cards]), /4242424242424242|5555555555554444|987-65-432/, "private values are never written down");
+
   for (const { repoPath } of [one, two]) {
     const git = (...args: string[]) => execFileSync("git", args, { cwd: repoPath, encoding: "utf-8" }).trim();
     assert.equal(git("status", "--porcelain"), "", "the user's folder is untouched");

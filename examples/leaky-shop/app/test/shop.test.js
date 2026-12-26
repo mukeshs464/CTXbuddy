@@ -2,9 +2,11 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { spawnSync } = require('node:child_process');
+const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
+process.env.DATA_KEY ??= 'only-for-these-tests';
 process.env.SHOP_DB = path.join(os.tmpdir(), `leaky-shop-${process.pid}.db`);
 spawnSync(process.execPath, [path.join(__dirname, '..', 'seed.js')], { env: process.env });
 const app = require('../server');
@@ -21,7 +23,11 @@ before(async () => {
   });
   cookie = res.headers.get('set-cookie').split(';')[0];
 });
-after(() => server.close());
+after(() => {
+  server.close();
+  require('../db').db.close();
+  fs.rmSync(process.env.SHOP_DB, { force: true });
+});
 
 test('products are public', async () => {
   assert.equal((await (await fetch(`${base}/api/products`)).json()).length, 4);

@@ -28,6 +28,23 @@ export interface LoginConfig {
   token?: string;
 }
 
+/** How a provider signs its messages: one of the common ways, or a header with an HMAC-SHA256 of the message. */
+export type SignConfig = "stripe" | "github" | "shopify" | "razorpay" | "standard" | { header: string; before?: string; encoding?: "hex" | "base64" };
+const SIGNS = ["stripe", "github", "shopify", "razorpay", "standard"];
+
+/** A page that another company's computer calls, such as a payment provider. */
+export interface WebhookConfig {
+  /** `POST /api/webhooks/payment` */
+  request: string;
+  /** The test secret itself. In the file stands the name of a variable under `env`, so that the app gets the same one. */
+  secret: string;
+  sign: SignConfig;
+  /** An example message. `{marker}`: a number of its own for each message; `{item}`: the newest item on `shows`. */
+  body: unknown;
+  /** A page where user A sees what a message did. */
+  shows: string;
+}
+
 export type TestDatabase =
   | { kind: "file"; file: string }
   | { kind: "memory" }
@@ -44,6 +61,7 @@ export interface SafeConfig {
   login?: LoginConfig;
   /** Requests that give each test user something of their own; `{marker}` is a different word for each. */
   make: Array<{ request: string; body: unknown }>;
+  webhooks: WebhookConfig[];
   access: Array<{ page: string; level: Level }>;
   bodies: Record<string, unknown>;
   only: string[];
@@ -54,7 +72,7 @@ export interface SafeConfig {
 
 type Section = Record<string, unknown>;
 const isSection = (v: unknown): v is Section => typeof v === "object" && v !== null && !Array.isArray(v);
-const KNOWN = ["app", "database", "setup", "env", "users", "login", "make", "access", "bodies", "pages", "libraries"];
+const KNOWN = ["app", "database", "setup", "env", "users", "login", "make", "access", "bodies", "pages", "libraries", "webhooks"];
 
 /** Keys that work on real money or real accounts. A run with one of these stops. */
 const LIVE_KEY = /\b(?:[sr]k_live_|rzp_live_|whsec_live|AKIA[0-9A-Z]{16}\b|ghp_\w{30}|xox[bp]-\d)/;
@@ -106,6 +124,25 @@ function readDatabase(raw: unknown): TestDatabase {
 function strings(raw: unknown, where: string): Record<string, string> {
   if (!isSection(raw)) return {};
   return Object.fromEntries(Object.entries(raw).map(([k, v]) => [k, fill(v, `${where}.${k}`)]));
+}
+
+function readWebhooks(raw: unknown, env: Record<string, string>): WebhookConfig[] {
+  return (Array.isArray(raw) ? raw : []).filter(isSection).map((w) => {
+    const request = normalizePage(String(w.request ?? ""));
+    const secret = env[String(w.secret)];
+    if (!secret) throw new Error(`webhooks: \`secret\` of ${request} must be the name of a variable under \`env\`, which holds a made-up test secret.`);
+    const s = w.sign;
+    const own = isSection(s) && typeof s.header === "string";
+    if (!own && !SIGNS.includes(String(s))) throw new Error(`webhooks: \`sign\` of ${request} must be one of ${SIGNS.join(", ")}, or { header: X-My-Signature, before: "sha256=", encoding: hex }.`);
+    if (typeof w.shows !== "string") throw new Error(`webhooks: ${request} needs \`shows\`: a page where user A sees what a message did, for example "GET /api/orders".`);
+    return {
+      request,
+      secret,
+      sign: own ? { header: String(s.header), ...(s.before === undefined ? {} : { before: String(s.before) }), encoding: s.encoding === "base64" ? "base64" : "hex" } : (s as SignConfig),
+      body: w.body ?? {},
+      shows: normalizePage(w.shows),
+    };
+  });
 }
 
 const list = (v: unknown): string[] => (Array.isArray(v) ? v.map(String) : typeof v === "string" ? [v] : []);
@@ -170,6 +207,7 @@ export function readSafeConfig(repoPath: string, name = CONFIG_NAME): SafeConfig
     users,
     ...(login ? { login } : {}),
     make,
+    webhooks: readWebhooks(root.webhooks, env),
     access,
     bodies: Object.fromEntries(Object.entries(isSection(root.bodies) ? root.bodies : {}).map(([p, b]) => [normalizePage(p), b])),
     only: list(pages.only),

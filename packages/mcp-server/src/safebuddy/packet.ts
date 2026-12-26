@@ -5,6 +5,8 @@ import type { SecurityFinding, SecurityReport } from "@ctx-compile/contract";
 import { filesIn, hideKeys, keysInFiles, PRACTICE, readText } from "./code/keys.js";
 import { loads } from "./code/libraries.js";
 import { isCodeCause } from "./code/look.js";
+import { hideCards } from "./data/kinds.js";
+import { isDataCause } from "./data/stored.js";
 import { isSettingsCause } from "./site/app.js";
 import { paramsOf, type Page } from "./surface.js";
 
@@ -33,6 +35,41 @@ const RULES: Record<string, Rule> = {
   "own-role": {
     rule: "A user may change only the fields meant for them. Take a fixed list of allowed fields from the request; role, admin flags and owner are never on it.",
     stays: ["Users can still change their other fields, with the same answers."],
+  },
+  "order-price": {
+    rule: "The server works out what an order costs, from its own prices. From the request it takes only which product and how many, and it checks that the number is a whole one above zero.",
+    stays: ["A normal order costs what it costs now, and is answered in the same way.", "Where a visitor may name an amount, such as a donation, any amount above zero still works."],
+    how: ["Read the price from the database in the same place that saves the order. Refuse a request with a wrong quantity; do not correct it silently.", "Take a fixed list of fields from the request. Price, total, discount and currency are never on it; a discount comes from a code that the server looks up."],
+  },
+  "paid-status": {
+    rule: "An order becomes paid only when the payment provider says so to the server. What the visitor's browser sends never changes whether an order is paid.",
+    stays: ["A new order starts as unpaid, with the same answer as now.", "The rightly signed message of the payment provider still makes it paid."],
+    how: ["Take a fixed list of fields from the request; status and paid fields are never on it. Do not block single words."],
+  },
+  "webhook-signature": {
+    rule: "A message counts only after the server has checked its signature with the shared secret, over the message exactly as it arrived. Every other message is refused and changes nothing.",
+    stays: ["Rightly signed messages work as now."],
+    how: [
+      "If the project has the provider's own library, use its function for this. Otherwise make an HMAC over the raw body, not over JSON that was read and written again, and compare the two in constant time, for example with crypto.timingSafeEqual or hmac.compare_digest.",
+      "Refuse a missing, an empty and a wrong signature, and refuse every message when the server has no secret.",
+      "The secret comes from an environment variable; its name is in safebuddy.yml, under webhooks.",
+    ],
+  },
+  "webhook-repeat": {
+    rule: "Each message of the provider counts once. Providers send the same message again, so its number is remembered and a second one changes nothing.",
+    stays: ["The first message works as now. A repeated one is answered with success, so that the provider stops sending it."],
+    how: ["Save the message's number in a table with a unique column, in the same transaction as the change itself. Remembering only the last one, or only in memory, is not enough."],
+  },
+  "plain-data": {
+    rule: "Nobody who reads the database may read card, bank or ID numbers, passwords or keys in it. What the app does not need is not stored at all. What it needs is encrypted with a key that is not in the database or the code.",
+    stays: ["Users see the same as now, for example the last four digits of a card.", "The test data still has the same people and rows, so that the proof has something to look at."],
+    how: [
+      "Card numbers: store only the last four digits, and leave the number to the payment provider. Never store a card's security code.",
+      "Numbers that the app must show again: encrypt them, for example with AES-256-GCM and a new random value for each. Base64, hex or another order of the letters is no encryption. If the project already encrypts something, do it the same way.",
+      "Passwords: a slow password hash. Keys that the app gives out: store a hash.",
+      "Change the command that fills the test database too, because the proof fills it anew.",
+      "Tell the user: rows that are already in the real database stay readable until a migration changes them. Write one, but only they may run it.",
+    ],
   },
   "leaked-key": {
     rule: "No key or password stands in the code. The server reads it from an environment variable, and nothing sends it to a browser.",
@@ -110,11 +147,15 @@ function excerpts(dir: string, files: string[], pattern: RegExp): string[] {
   return out;
 }
 
+/** `cards` also as `Card`. */
+const aboutTable = (table: string): RegExp => new RegExp(`\\b${table.replace(/[^\w]/g, ".").replace(/s$/, "")}s?\\b`, "i");
+
 /** The packet of a cause that is not in one page: a key, a library or a setting of the whole app. */
 async function projectPacket(repoDir: string, report: SecurityReport, cause: string, holes: SecurityFinding[]): Promise<string> {
   const kind = cause.split(":")[0];
   const rule = RULES[kind];
-  const files = (await filesIn(repoDir)).filter((f) => /\.(?:[cm]?[jt]sx?|py|html?|ejs|hbs|vue|svelte)$/.test(f) && !PRACTICE.test(f));
+  const ofData = isDataCause(cause);
+  const files = (await filesIn(repoDir)).filter((f) => /\.(?:[cm]?[jt]sx?|py|html?|ejs|hbs|vue|svelte|sql|prisma)$/.test(f) && (!PRACTICE.test(f) || (ofData && /(?:^|\/)(?:seeds?|migrations?)/.test(f))));
   const file = cause.slice(cause.indexOf(":") + 1);
   const lines = new Set(holes.flatMap((h) => h.line ?? []));
   const names = holes.map((h) => h.page.split(" ")[0]);
@@ -124,7 +165,7 @@ async function projectPacket(repoDir: string, report: SecurityReport, cause: str
           const all = readText(repoDir, file)?.split(/\r?\n/) ?? [];
           return [...lines].slice(0, 5).map((l) => `### ${file}:${l}\n\`\`\`\n${all.slice(Math.max(0, l - 1 - AROUND), l + AROUND).join("\n")}\n\`\`\``);
         })()
-      : excerpts(repoDir, files, rule.code ?? loads(names));
+      : excerpts(repoDir, files, ofData ? aboutTable(file) : (rule.code ?? loads(names)));
   const mark = `data-${randomBytes(6).toString("hex")}`;
   return [
     `# Security fix: ${cause}`,
@@ -152,13 +193,13 @@ async function projectPacket(repoDir: string, report: SecurityReport, cause: str
   ].join("\n");
 }
 
-export const needsPages = (cause: string): boolean => !isCodeCause(cause) && !isSettingsCause(cause);
+export const needsPages = (cause: string): boolean => !isCodeCause(cause) && !isSettingsCause(cause) && !isDataCause(cause);
 
 /** A packet goes to an AI, so no key of the project may be in it, whatever it is about. */
 export async function fixPacket(o: Parameters<typeof buildPacket>[0]): Promise<string> {
   const { keys } = await keysInFiles(o.repoDir);
   const file = o.cause.slice(o.cause.indexOf(":") + 1);
-  return hideKeys(await buildPacket(o), keys.filter((k) => k.sure || k.file === file).map((k) => k.value));
+  return hideKeys(hideCards(await buildPacket(o)), keys.filter((k) => k.sure || k.file === file).map((k) => k.value));
 }
 
 async function buildPacket(o: { repoDir: string; report: SecurityReport; cause: string; pages: Page[]; compiler: ContextCompiler }): Promise<string> {
@@ -211,6 +252,7 @@ async function buildPacket(o: { repoDir: string; report: SecurityReport; cause: 
     "- All other pages answer as before, and the project's tests pass.",
     "",
     "## How to fix it",
+    ...(rule.how ?? []).map((s) => `- ${s}`),
     "- Fix the cause in one place where the project allows it. Do not block the request shown above: the proof also sends variations that are not listed here, and tries it the other way round.",
     "- Change as little as possible. Do not edit tests, safebuddy.yml or devbuddy.yml to make the proof pass.",
     `- Work on a new branch \`safebuddy/<name>\` from ${report.commit.slice(0, 7)}, commit there, do not push. Then call prove_security_fix with cause "${cause}" and that branch.`,

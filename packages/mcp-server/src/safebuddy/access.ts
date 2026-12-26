@@ -20,6 +20,7 @@ export function rowFor(cfg: SafeConfig, page: Page): Row {
   const row = (level: Level, sure: boolean, why: string): Row => ({ page, level, sure, why });
   const said = cfg.access.find((a) => matchesPage(a.page, page.method, page.path));
   if (said) return row(said.level, true, `${said.page} in safebuddy.yml`);
+  if (cfg.webhooks.some((w) => matchesPage(w.request, page.method, page.path))) return row("anyone", true, "webhooks in safebuddy.yml: another company's computer calls it");
   if (cfg.login && matchesPage(cfg.login.request, page.method, page.path)) return row("anyone", true, "the login page");
 
   const own: Level = paramsOf(page.path).length > 0 ? "owner" : "user";

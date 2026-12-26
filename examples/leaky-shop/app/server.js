@@ -6,9 +6,12 @@ const { all } = require('./db');
 const orders = require('./routes/orders');
 const account = require('./routes/account');
 const admin = require('./routes/admin');
+const checkout = require('./routes/checkout');
+const webhooks = require('./routes/webhooks');
 
 const app = express();
-app.use(express.json());
+// Signatures are made over the message as it arrived.
+app.use(express.json({ verify: (req, res, raw) => { req.raw = raw; } }));
 app.use(loadUser);
 app.use((req, res, next) => {
   if (req.headers.origin) res.set({ 'Access-Control-Allow-Origin': req.headers.origin, 'Access-Control-Allow-Credentials': 'true' });
@@ -44,6 +47,8 @@ app.get('/api/reviews', (req, res) => {
 app.use('/api/orders', orders);
 app.use('/api/account', account);
 app.use('/api/admin', admin);
+app.use('/api/checkout', checkout);
+app.use('/api/webhooks', webhooks);
 
 if (require.main === module) {
   const port = Number(process.env.PORT) || 3000;

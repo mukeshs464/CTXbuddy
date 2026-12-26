@@ -1,5 +1,6 @@
 /** Reading answers: was this person refused, and does the answer hold somebody else's data? No AI. */
 import type { Answer } from "./client.js";
+import { hideCards } from "./data/kinds.js";
 
 const LOGIN_PLACE = /\/(?:log-?in|sign-?in|auth|session)\b/i;
 
@@ -74,7 +75,7 @@ export const sameContent = (a: Answer, b: Answer): boolean => a.status === b.sta
 
 /** For reports: emails, phone numbers and anything that looks like a key are hidden. */
 export function hidePrivate(text: string, max = 300): string {
-  const hidden = text
+  const hidden = hideCards(text)
     .replace(/\s+/g, " ")
     .replace(/[\w.+-]+@([\w-]+\.)+\w+/g, "<email>")
     .replace(/"(password|pass|pwd|hash|secret|token|api_?key|auth_token|phone)"\s*:\s*"[^"]*"/gi, '"$1":"<hidden>"')

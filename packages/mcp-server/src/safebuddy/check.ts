@@ -7,22 +7,25 @@ import { copyAt } from "../proofBase.js";
 import { accessTable, toAccessRow, type Row } from "./access.js";
 import { ACCESS_CHECKS } from "./checks/access.js";
 import { findingOf, type Check } from "./checks/check.js";
+import { MONEY_CHECKS } from "./checks/money.js";
+import { WEBHOOK_CHECKS } from "./checks/webhooks.js";
 import { lookAtCode } from "./code/look.js";
 import type { SafeConfig } from "./config.js";
+import { dataFindings } from "./data/stored.js";
 import { atOnce } from "./pool.js";
 import { settingsFindings } from "./site/app.js";
 import { findPages } from "./surface.js";
 import { TestApp } from "./testApp.js";
 import { World } from "./world.js";
 
-export const CHECKS: Check[] = ACCESS_CHECKS;
+export const CHECKS: Check[] = [...ACCESS_CHECKS, ...MONEY_CHECKS, ...WEBHOOK_CHECKS];
 
 /** Said in every report until these attacks exist, so that a clean table is not read as "everything is safe". */
 export const NOT_COVERED = [
   "input: SQL injection, XSS, wrong or very long values, uploads, reading files, calling internal addresses",
   "accounts: CSRF, rate limits, sessions after logout, how passwords are stored",
   "HTTPS on the real address: `safebuddy site <address>` looks at that",
-  "money and data: prices, webhooks, encryption, database permissions",
+  "money: coupons used twice, refunds, stock, and two orders at the same moment",
 ];
 
 const ORDER = ["GET", "POST", "PATCH", "PUT", "DELETE"];
@@ -62,7 +65,7 @@ export async function attackAll(world: World, say: Say, only: (check: Check, row
   const rows = [...world.rows].sort((x, y) => ORDER.indexOf(x.page.method) - ORDER.indexOf(y.page.method));
   const out: SecurityFinding[] = [];
   for (const check of CHECKS) {
-    const mine = rows.filter((r) => check.applies(r) && only(check, r));
+    const mine = rows.filter((r) => check.applies(r, world) && only(check, r));
     if (mine.length === 0) continue;
     // The attacks before this one changed and deleted things.
     if (out.length > 0) await world.reset();
@@ -92,8 +95,11 @@ export async function runCheck(o: { repoPath: string; cfg: SafeConfig; compiler:
   return withApp({ ...o, commit }, async (world) => {
     const settings = await settingsFindings(world);
     const attacks = await attackAll(world, o.say);
+    // Last, so that everything the app stored from the requests is looked at too.
+    const data = await dataFindings(world);
     const code = await reading;
-    const findings = [...attacks, ...settings, ...code.findings];
+    const findings = [...attacks, ...settings, ...data.findings, ...code.findings];
+    const unknown = o.cfg.webhooks.filter((w) => !world.rows.some((r) => r.page.id === w.request)).map((w) => w.request);
     const now = new Date();
     return {
       schemaVersion: "1" as const,
@@ -104,7 +110,7 @@ export async function runCheck(o: { repoPath: string; cfg: SafeConfig; compiler:
       access: world.rows.map(toAccessRow),
       findings,
       notCovered: NOT_COVERED,
-      notes: [...world.notes, ...code.notes],
+      notes: [...world.notes, ...code.notes, ...(unknown.length ? [`Not checked, because the app has no such page: ${unknown.join(", ")}, under \`webhooks\` in safebuddy.yml.`] : [])],
     };
   });
 }
@@ -123,7 +129,7 @@ export async function runCodeCheck(o: { repoPath: string; say: Say; askPublicLis
     commit,
     access: [],
     findings,
-    notCovered: ["everything that needs the running app: who may open what, headers, cookies, other websites, logs", ...NOT_COVERED],
+    notCovered: ["everything that needs the running app: who may open what, headers, cookies, other websites, logs, prices, payment messages and stored data", ...NOT_COVERED],
     notes,
   };
 }

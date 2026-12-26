@@ -341,7 +341,7 @@ export class World {
     }
     if (!isObject(shown)) return this.formBody(address, marker, who);
     const fields = Object.entries(shown).filter(([k, v]) => !NOT_COPIED.test(k) && !ROLE_FIELD.test(k) && ["string", "number", "boolean"].includes(typeof v));
-    const body = Object.fromEntries(fields.map(([k, v]) => [k, typeof v === "string" ? (/mail/i.test(k) ? `${marker}@safebuddy.test` : /phone|zip|post_?code|country|url/i.test(k) ? v : marker) : v]));
+    const body = Object.fromEntries(fields.map(([k, v]) => [k, typeof v === "string" ? (/mail/i.test(k) ? `${marker}@safebuddy.test` : /phone|zip|post_?code|country|currency|url/i.test(k) ? v : marker) : v]));
     return Object.keys(body).length > 0 ? body : undefined;
   }
 
@@ -357,13 +357,13 @@ export class World {
     return undefined;
   }
 
-  /** Puts the marker where the config says `{marker}`, else in the first text. */
+  /** Puts the marker where the config says `{marker}`, else in the first text that is free: an order for the currency "x7k2" is refused. */
   private fillMarker(body: unknown, marker: string): unknown {
     const text = JSON.stringify(body ?? {});
     if (text.includes("{marker}")) return JSON.parse(text.replaceAll("{marker}", marker));
     const copy = JSON.parse(text) as unknown;
     if (isObject(copy)) {
-      const key = Object.keys(copy).find((k) => typeof copy[k] === "string" && !/pass|mail/i.test(k));
+      const key = Object.keys(copy).find((k) => typeof copy[k] === "string" && !/pass|mail|phone|zip|code|country|currency|url|sku|quantity|qty|price|amount/i.test(k) && !/(?:^|_)id$|Id$/.test(k));
       if (key) copy[key] = marker;
     }
     return copy;

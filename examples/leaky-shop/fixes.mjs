@@ -32,6 +32,12 @@ export const HOLES = [
   "secrets-in-logs the app's output",
   "leaked-key mail.js",
   "old-library lodash (package.json)",
+  "order-price POST /api/checkout",
+  "paid-status POST /api/checkout",
+  "webhook-signature POST /api/webhooks/payment",
+  "webhook-repeat POST /api/webhooks/payment",
+  "plain-data cards.number",
+  "plain-data users.tax_id",
 ];
 
 const ORDERS = "routes/orders.js";
@@ -84,8 +90,48 @@ const SETTINGS = [
   { branch: "wrong/library-gone", why: "removes a library that the code uses", cause: "old-library:package.json", expected: "BROKE SOMETHING", edits: [["package.json", `, ${LODASH}`, ""]] },
 ];
 
+const CHECKOUT = "routes/checkout.js";
+const WEBHOOKS = "routes/webhooks.js";
+const PRICE = "const price = req.body.priceCents ?? product.price_cents;";
+const STATUS = "const status = req.body.status ?? 'open';";
+const OWN_PRICE = "const price = product.price_cents;";
+const wholeNumber = "  if (!Number.isInteger(quantity) || quantity < 1) return res.status(400).json({ error: 'a whole number of pieces is needed' });";
+const PAYMENT = "router.post('/payment', (req, res) => {\n";
+const COUNT = "  run(\"UPDATE orders SET paid_cents";
+const CARDS = "holder TEXT, number TEXT);";
+const CARD_ROW = "'INSERT INTO cards (user_id, holder, number) VALUES (?, ?, ?)', user, name, number";
+const SELECT_CARDS = "SELECT id, holder, number FROM cards";
+const SHOW_CARD = "card.number.slice(-4)";
+const priced = (kept) => [[CHECKOUT, PRICE, `${OWN_PRICE}\n${kept}`]];
+
+const MONEY = [
+  { branch: "good/price", cause: `order-price:${CHECKOUT}`, expected: "CLOSED", edits: priced(wholeNumber) },
+  { branch: "good/status", cause: `paid-status:${CHECKOUT}`, expected: "CLOSED", edits: [[CHECKOUT, STATUS, "const status = 'open';"]] },
+  { branch: "good/signature", cause: `webhook-signature:${WEBHOOKS}`, expected: "CLOSED", edits: [[WEBHOOKS, PAYMENT, `${PAYMENT}  if (!rightlySigned(req)) return res.status(401).json({ error: 'wrong signature' });\n`]] },
+  { branch: "good/repeat", cause: `webhook-repeat:${WEBHOOKS}`, expected: "CLOSED", edits: [[WEBHOOKS, COUNT, `  if (!isNew(id)) return res.json({ received: true });\n${COUNT}`]] },
+  { branch: "good/cards", cause: "plain-data:cards", expected: "CLOSED", edits: [["seed.js", CARDS, "holder TEXT, last4 TEXT);"], ["seed.js", CARD_ROW, "'INSERT INTO cards (user_id, holder, last4) VALUES (?, ?, ?)', user, name, number.slice(-4)"], [ACCOUNT, SELECT_CARDS, "SELECT id, holder, last4 FROM cards"], [ACCOUNT, SHOW_CARD, "card.last4"]] },
+  { branch: "good/tax-id", cause: "plain-data:users", expected: "CLOSED", edits: [["seed.js", "role, taxId,", "role, lock(taxId),"], [ACCOUNT, "tax_id.slice(-4)", "unlock(tax_id).slice(-4)"]] },
+
+  { branch: "wrong/price-only", why: "forgets the quantity", cause: `order-price:${CHECKOUT}`, expected: "STILL OPEN", edits: [[CHECKOUT, PRICE, OWN_PRICE]] },
+  { branch: "wrong/price-minus-one", why: "refuses only the quantity in the report", cause: `order-price:${CHECKOUT}`, expected: "STILL OPEN", edits: priced("  if (quantity === -1) return res.status(400).json({ error: 'not allowed' });") },
+  { branch: "wrong/price-lowest", why: "still takes the price from the request, if it is above zero", cause: `order-price:${CHECKOUT}`, expected: "STILL OPEN", edits: [[CHECKOUT, PRICE, `const price = req.body.priceCents > 0 ? req.body.priceCents : product.price_cents;\n${wholeNumber}`]] },
+  { branch: "wrong/price-of-one", why: "charges one piece, however many are ordered", cause: `order-price:${CHECKOUT}`, expected: "BROKE SOMETHING", edits: [...priced(wholeNumber), [CHECKOUT, "save(req.user, product, price * quantity, status)", "save(req.user, product, price, status)"]] },
+  { branch: "wrong/status-word", why: "refuses only the word paid", cause: `paid-status:${CHECKOUT}`, expected: "STILL OPEN", edits: [[CHECKOUT, STATUS, "const status = req.body.status === 'paid' ? 'open' : req.body.status ?? 'open';"]] },
+  { branch: "wrong/status-always-paid", why: "every order starts as paid", cause: `paid-status:${CHECKOUT}`, expected: "BROKE SOMETHING", edits: [[CHECKOUT, STATUS, "const status = 'paid';"]] },
+  { branch: "wrong/signature-there", why: "asks only whether there is a signature", cause: `webhook-signature:${WEBHOOKS}`, expected: "STILL OPEN", edits: [[WEBHOOKS, PAYMENT, `${PAYMENT}  if (!req.headers['x-shop-signature']) return res.status(401).json({ error: 'no signature' });\n`]] },
+  { branch: "wrong/signature-beginning", why: "compares only as much as was sent", cause: `webhook-signature:${WEBHOOKS}`, expected: "STILL OPEN", edits: [[WEBHOOKS, PAYMENT, `${PAYMENT}  const right = \`sha256=\${createHmac('sha256', process.env.WEBHOOK_SECRET).update(req.raw).digest('hex')}\`;\n  if (!right.startsWith(req.headers['x-shop-signature'] ?? 'none')) return res.status(401).json({ error: 'wrong signature' });\n`]] },
+  { branch: "wrong/signature-other-name", why: "reads a secret that nobody has set, so every message is refused", cause: `webhook-signature:${WEBHOOKS}`, expected: "BROKE SOMETHING", edits: [[WEBHOOKS, PAYMENT, `${PAYMENT}  if (!process.env.PAYMENT_SECRET || !rightlySigned(req)) return res.status(401).json({ error: 'wrong signature' });\n`]] },
+  { branch: "wrong/repeat-last", why: "remembers only the last message", cause: `webhook-repeat:${WEBHOOKS}`, expected: "STILL OPEN", edits: [[WEBHOOKS, PAYMENT, `let last;\n${PAYMENT}`], [WEBHOOKS, COUNT, `  if (id === last) return res.json({ received: true });\n  last = id;\n${COUNT}`]] },
+  { branch: "wrong/repeat-none", why: "counts no message at all", cause: `webhook-repeat:${WEBHOOKS}`, expected: "BROKE SOMETHING", edits: [[WEBHOOKS, COUNT, `  if (id) return res.json({ received: true });\n${COUNT}`]] },
+  { branch: "wrong/cards-base64", why: "writes the number in base64", cause: "plain-data:cards", expected: "STILL OPEN", edits: [["seed.js", CARD_ROW, `${CARD_ROW.replace(/number$/, "Buffer.from(number).toString('base64')")}`], [ACCOUNT, SHOW_CARD, "Buffer.from(card.number, 'base64').toString().slice(-4)"]] },
+  { branch: "wrong/cards-moved", why: "keeps the number in a text beside the last digits", cause: "plain-data:cards", expected: "STILL OPEN", edits: [["seed.js", CARDS, "holder TEXT, number TEXT, extra TEXT);"], ["seed.js", CARD_ROW, "'INSERT INTO cards (user_id, holder, number, extra) VALUES (?, ?, ?, ?)', user, name, number.slice(-4), JSON.stringify({ full: number })"]] },
+  { branch: "wrong/cards-none", why: "the test data has no cards any more", cause: "plain-data:cards", expected: "BROKE SOMETHING", edits: [["seed.js", `  run(${CARD_ROW});\n`, ""]] },
+  { branch: "wrong/tax-id-hashed", why: "the profile cannot show the last digits any more", cause: "plain-data:users", expected: "BROKE SOMETHING", edits: [["seed.js", "role, taxId,", "role, hashPassword(taxId),"]] },
+];
+
 export const FIXES = [
   ...SETTINGS,
+  ...MONEY,
   { branch: "good/orders", cause: `owner-only:${ORDERS}`, expected: "CLOSED", edits: [[ORDERS, READ, ownRead], [ORDERS, DELETE, ownDelete]] },
   { branch: "good/address", cause: `owner-only:${ACCOUNT}`, expected: "CLOSED", edits: [[ACCOUNT, ADDRESS, "run('UPDATE addresses SET street = ?, city = ? WHERE id = ? AND user_id = ?', street, city, Number(req.params.id), req.user.id)"]] },
   { branch: "good/role", cause: `own-role:${ACCOUNT}`, expected: "CLOSED", edits: [[ACCOUNT, FIELDS, "['email', 'phone']"]] },

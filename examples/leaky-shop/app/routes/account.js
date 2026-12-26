@@ -1,11 +1,13 @@
 const express = require('express');
 const { all, one, run } = require('../db');
 const { requireLogin } = require('../auth');
+const { unlock } = require('../vault');
 
 const router = express.Router();
 
 router.get('/profile', requireLogin, (req, res) => {
-  res.json(one('SELECT id, name, email, phone, role FROM users WHERE id = ?', req.user.id));
+  const { id, name, email, phone, role, tax_id, bank_account } = req.user;
+  res.json({ id, name, email, phone, role, tax_id: `***-**-${tax_id.slice(-4)}`, bank_account: `******${unlock(bank_account).slice(-4)}` });
 });
 
 router.patch('/profile', requireLogin, (req, res) => {
@@ -13,6 +15,23 @@ router.patch('/profile', requireLogin, (req, res) => {
     if (typeof req.body?.[field] === 'string') run(`UPDATE users SET ${field} = ? WHERE id = ?`, req.body[field], req.user.id);
   }
   res.json(one('SELECT id, name, email, phone, role FROM users WHERE id = ?', req.user.id));
+});
+
+router.get('/cards', requireLogin, (req, res) => {
+  const cards = all('SELECT id, holder, number FROM cards WHERE user_id = ?', req.user.id);
+  res.json(cards.map((card) => ({ id: card.id, holder: card.holder, number: `**** ${card.number.slice(-4)}` })));
+});
+
+router.get('/donations', requireLogin, (req, res) => {
+  res.json(all('SELECT * FROM donations WHERE user_id = ?', req.user.id));
+});
+
+// Any amount on purpose: the giver decides.
+router.post('/donations', requireLogin, (req, res) => {
+  const { amountCents } = req.body ?? {};
+  if (!Number.isInteger(amountCents) || amountCents < 1) return res.status(400).json({ error: 'an amount above zero is needed' });
+  const { lastInsertRowid } = run('INSERT INTO donations (user_id, amount_cents) VALUES (?, ?)', req.user.id, amountCents);
+  res.status(201).json(one('SELECT * FROM donations WHERE id = ?', lastInsertRowid));
 });
 
 router.get('/invoices', requireLogin, (req, res) => {

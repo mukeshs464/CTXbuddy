@@ -9,8 +9,11 @@ import { proofBase } from "../proofBase.js";
 import { toAccessRow, type Row } from "./access.js";
 import { steady, worked } from "./answers.js";
 import { attackAll, commitOf, newRunId, NOT_COVERED, withApp } from "./check.js";
+import { normalOrder } from "./checks/money.js";
+import { lostMessages } from "./checks/webhooks.js";
 import { compareCode, isCodeCause } from "./code/look.js";
 import type { SafeConfig } from "./config.js";
+import { compareStored, dataFindings, isDataCause, type DataLook } from "./data/stored.js";
 import { brokenPages, isSettingsCause, settingsFindings } from "./site/app.js";
 import { paramsOf, SAFE_METHODS } from "./surface.js";
 import { DoesNotRun } from "./testApp.js";
@@ -88,7 +91,9 @@ async function writing(world: World, old?: Uses): Promise<Uses> {
     } else if (page.method === "DELETE") continue; // would end the account
     const body = await world.bodyFor(row, world.marker(), who, address);
     const answer = await world.get(who).send(page.method, address, { body, as: world.cfg.login?.send });
-    out.set(`${who} ${page.id}`, { ok: worked(answer), status: answer.status, text: "", address });
+    // The text of a change is what a normal order costs, and whether it starts as paid. Where that cannot be seen, nothing is claimed about it.
+    const text = (worked(answer) ? await normalOrder(world, row) : null) ?? old?.get(`${who} ${page.id}`)?.text ?? "";
+    out.set(`${who} ${page.id}`, { ok: worked(answer), status: answer.status, text, address });
     if (address === page.path && ONLY_ONCE.test(page.path)) await world.reset();
   }
   return out;
@@ -139,8 +144,8 @@ export async function proveFix(o: {
 
   const ids = new Set(holes.map((h) => `${h.check} ${h.page}`));
   const isHole = (check: { id: string }, row: Row) => ids.has(`${check.id} ${row.page.id}`);
-  const [ofCode, ofSettings] = [isCodeCause(o.cause), isSettingsCause(o.cause)];
-  type Side = { findings: SecurityFinding[]; unshown: Set<string>; read: Uses; again: Uses; write: Uses; tests: { passed: boolean; tail: string } | null; rows: Row[]; sharesData: boolean };
+  const [ofCode, ofSettings, ofData] = [isCodeCause(o.cause), isSettingsCause(o.cause), isDataCause(o.cause)];
+  type Side = { stored: DataLook | null; findings: SecurityFinding[]; unshown: Map<string, string>; read: Uses; again: Uses; write: Uses; tests: { passed: boolean; tail: string } | null; rows: Row[]; sharesData: boolean };
 
   // Both versions get the same test data: filled twice, times and random keys would differ without any fix.
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), "safebuddy-data-"));
@@ -148,18 +153,21 @@ export async function proveFix(o: {
 
   const side = (commit: string, name: string, old?: Side): Promise<Side> => {
     o.say(`Proof: ${name} (${commit.slice(0, 7)})`);
-    return withApp({ ...o, commit, ...(old && fs.existsSync(data) ? { data } : {}) }, async (world) => {
+    // How data is stored is what such a fix changes, so each version fills its own database.
+    return withApp({ ...o, commit, ...(old && !ofData && fs.existsSync(data) ? { data } : {}) }, async (world) => {
       if (!old && fs.existsSync(world.app.filled)) fs.copyFileSync(world.app.filled, data);
       // The fix must not decide who may use a page: that stays as it was before it.
       for (const r of world.rows) Object.assign(r, (({ level, sure, why }) => ({ level, sure, why }))(old?.rows.find((l) => l.page.id === r.page.id) ?? r));
       const read = await reading(world, old?.read);
       const unshown = await brokenPages(world);
       const write = await writing(world, old?.write);
+      for (const lost of await lostMessages(world)) unshown.set(lost, lost);
+      const stored = ofData ? await dataFindings(world, old?.stored?.values.get(o.cause.slice(o.cause.indexOf(":") + 1))) : null;
       const again = old ? read : await reading(world, read);
-      if (!ofCode) await world.reset();
-      const findings = ofCode ? [] : ofSettings ? await settingsFindings(world, o.cause) : await attackAll(world, (l) => o.say(`Proof: ${l}`), isHole);
+      if (!ofCode && !ofData) await world.reset();
+      const findings = ofCode ? [] : stored ? (old?.stored ? compareStored(o.cause, old.stored, stored) : stored.findings.filter((f) => f.cause === o.cause)) : ofSettings ? await settingsFindings(world, o.cause) : await attackAll(world, (l) => o.say(`Proof: ${l}`), isHole);
       await world.app.close();
-      return { findings, unshown, read, again, write, tests: await world.app.test(), rows: world.rows, sharesData: world.app.sharesData };
+      return { stored, findings, unshown, read, again, write, tests: await world.app.test(), rows: world.rows, sharesData: world.app.sharesData };
     });
   };
 
@@ -194,7 +202,7 @@ export async function proveFix(o: {
     ...(doesNotRun !== undefined ? ["the app does not run any more with the fix"] : []),
     ...compareUse(before.rows, before.read, again, after.read),
     ...compareUse(before.rows, before.write, [before.write], after.write),
-    ...[...after.unshown].filter((x) => !before.unshown.has(x)),
+    ...[...after.unshown].filter(([key]) => !before.unshown.has(key)).map(([, text]) => text),
   ];
   const { verdict, reasons } = decideFix({
     before: code?.before ?? before.findings,

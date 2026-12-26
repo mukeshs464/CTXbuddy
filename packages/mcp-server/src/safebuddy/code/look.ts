@@ -1,6 +1,7 @@
-/** The checks that only read: keys and libraries. No app is started, so they need no approval and work for any language. */
+/** The checks that only read: keys, libraries and connections. No app is started, so they need no approval and work for any language. */
 import type { SecurityFinding } from "@ctx-compile/contract";
 import { copyAt } from "../../proofBase.js";
+import { connectionFindings } from "./connections.js";
 import { filesIn, keyFindings, placesOf, PRACTICE, readText, type FoundKey, type Place } from "./keys.js";
 import { libraryFindings, loads, type LibraryLook, type LookUp } from "./libraries.js";
 
@@ -37,7 +38,7 @@ export async function lookAtCode(o: {
       o.part === "keys" || !o.askPublicList ? null : libraryFindings({ dir: copy.cwd, files, lookUp: o.lookUp }),
     ]);
     return {
-      findings: [...(keys?.findings ?? []), ...(libraries?.findings ?? [])],
+      findings: [...(keys?.findings ?? []), ...(libraries?.findings ?? []), ...(o.part ? [] : connectionFindings(copy.cwd, files))],
       keys: keys?.keys ?? [],
       places: placesOf(o.find ?? keys?.keys ?? [], copy.cwd, files),
       files,

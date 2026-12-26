@@ -12,6 +12,10 @@ It never says that an app is 100% safe. It says what it attacked, what happened,
 | Owner | User B opens, changes and deletes user A's things, and the other way round | 8.2.2 |
 | Admin | A normal user opens and uses admin pages | 8.2.1 |
 | Own role | A user adds `role: admin` and similar fields to their own requests | 8.2.3 |
+| Prices | A normal order is sent again with another price, discount, quantity or currency, and read back from the app's pages | 2.2.2 |
+| Paid | An order claims in the request that it is already paid | 2.3.1 |
+| Payment messages | A webhook gets messages with no signature, a wrong one, an empty one, and the signature of another message. The right one still has to work | 4.1.5 |
+| Repeated messages | The same rightly signed message is sent again: at once, signed anew, and after another one | 2.3.1 |
 
 These read and attack nothing:
 
@@ -24,12 +28,19 @@ These read and attack nothing:
 | Other websites | Whether a made-up website may read a visitor's private answers (CORS) | 3.4.2 |
 | Files | Whether the app gives out its own code, settings or database | 13.4.1 |
 | Logs | Whether a password or session is written to the app's output or its `.log` files | 16.2.5 |
+| Stored data | Whether the test database holds card, bank or ID numbers, passwords or keys that anybody can read, also in base64 or hex | 14.2.4 |
+| Database rights | Whether the app's database user is an administrator | 13.2.2 |
+| Connections | Lines in the code that connect as `postgres` or `root`, or that do not check who answers | 13.2.2, 12.3.x |
 
-Not built yet: SQL injection, scripts in pages (XSS), forged requests (CSRF), rate limits, sessions after logout, how passwords are stored, payments and webhooks. Every report lists them as not covered.
+Not built yet: SQL injection, scripts in pages (XSS), forged requests (CSRF), rate limits, sessions after logout, how passwords are hashed, coupons used twice, refunds, and two orders at the same moment. Every report lists them as not covered.
 
 It works with Node and Python apps. It finds the pages of Express, FastAPI, Flask and Django. The keys check reads any language.
 
 **Libraries.** Only names and versions of public libraries are sent to osv.dev. `libraries: false` in `safebuddy.yml` turns that off. A known problem in a library does not say whether *your* app can be attacked through it. A library that is only used for development is reported as POSSIBLE. SafeBuddy reads the lists of npm, yarn, pnpm, pip, poetry, uv and Pipenv itself. For Java, Go, Rust, Ruby and PHP it needs OSV-Scanner.
+
+**Money.** Only test data on the copy is used, and the app cannot reach a payment provider. An order counts as wrong only when a page of the app shows it that way afterwards; when only the answer to the request says so, the result is POSSIBLE. For a page that makes an order paid by itself, such as `/orders/:id/confirm`, a person has to say whether the app asks the provider. SafeBuddy signs messages like Stripe, GitHub, Shopify, Razorpay and the Standard Webhooks do, or with any header that holds an HMAC-SHA256. It cannot sign for PayPal, which uses certificates.
+
+**Stored data.** SafeBuddy sees only what `setup` puts into the test database, so let it add invented cards and IDs where the real app has them. A column with a private name and nothing in it is reported as NOT CHECKED. The report names the column and never a value. SQLite is read directly. PostgreSQL and MySQL are read through the app's own driver (`pg`, `postgres`, `mysql2`, `psycopg2`, `psycopg`, `pymysql`, `MySQLdb`); this part has been tested with a stand-in for the driver, not yet with a real server.
 
 **Two programs make it better, and neither is required:** [Gitleaks](https://github.com/gitleaks/gitleaks) knows more kinds of keys, and [OSV-Scanner](https://github.com/google/osv-scanner) reads more languages. Put them on the PATH, or in a folder named in `SAFEBUDDY_TOOLS`. Every report says what was used.
 
@@ -67,7 +78,7 @@ For your own site it opens up to 30 pages, once you publish the code it gives yo
 | POSSIBLE | It worked, but only a person can say whether that is wrong |
 | SAFE | The attack was refused, and the same request still worked for the right user |
 | NOT CHECKED | It could not be tested, with the reason |
-| DOESN'T APPLY | Nothing private there |
+| DOESN'T APPLY | Nothing private there, or the app has no such thing |
 
 | Verdict on a fix | Meaning |
 |---|---|
@@ -108,12 +119,21 @@ make:                        # gives each user something of their own; {marker} 
   - request: POST /api/orders
     body: { note: "{marker}" }
 
+webhooks:                    # pages that a payment provider calls
+  - request: POST /api/webhooks/payment
+    secret: WEBHOOK_SECRET   # a name under `env`, with a made-up value; never the real secret
+    sign: stripe             # or github, shopify, razorpay, standard,
+                             # or { header: X-My-Signature, before: "sha256=", encoding: hex }
+    body: { id: "evt_{marker}", orderId: "{item}", amountCents: 900 }
+    shows: GET /api/orders   # where user A sees what a message did; {item} is the newest one there
+
 access:                      # who may use a page, where the code does not say: anyone, user, owner, admin
   "GET /api/reports/:id": owner
   "* /admin/*": admin
 
 bodies:                      # a valid request for a page, when SafeBuddy cannot work one out
   POST /api/admin/products: { name: "{marker}", priceCents: 500 }
+  POST /api/checkout: { productId: 1, quantity: 2 }
 ```
 
 `libraries: false` turns the question to osv.dev off.

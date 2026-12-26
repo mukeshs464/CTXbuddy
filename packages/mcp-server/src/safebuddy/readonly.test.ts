@@ -5,13 +5,14 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { test } from "node:test";
+import { after, test } from "node:test";
 import { execFileSync } from "node:child_process";
 import { hideKeys, keysIn, placesOf } from "./code/keys.js";
 import { compareVersions, fixedAfter, keyOf, libraryFindings, type LookUp } from "./code/libraries.js";
 import { compareCode, lookAtCode } from "./code/look.js";
 import { withReport } from "./history.js";
 import { checkAddress, readAddress, siteText, visibleLibraries } from "./site/address.js";
+import { brokenPages } from "./site/app.js";
 import { blockedByOwnPolicy, cookieFindings, headerFindings, readCookie, type Shown } from "./site/rules.js";
 import { isPrivateAddress, visit } from "./site/visit.js";
 
@@ -19,8 +20,11 @@ import { isPrivateAddress, visit } from "./site/visit.js";
 const STRIPE = ["sk", "live", "q7Rk2ZtV9mXw4LbN8sYc3DhF"].join("_");
 const GITHUB = `ghp_${"b4Tz8KwQ1nRx".repeat(3)}`;
 
+const made: string[] = [];
+after(() => made.forEach((d) => fs.rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })));
 const temp = (files: Record<string, string>) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "safebuddy-read-"));
+  made.push(dir);
   for (const [f, text] of Object.entries(files)) {
     fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true });
     fs.writeFileSync(path.join(dir, f), text);
@@ -153,6 +157,25 @@ test("a policy that blocks the page's own parts is noticed", () => {
   assert.deepEqual(blocked("default-src 'self' data: https://cdn.example.com 'nonce-n1'"), ["a script written in the page"]);
   assert.deepEqual(blocked("frame-ancestors 'none'"), []);
   assert.deepEqual(blocked("default-src 'self' https: data: 'unsafe-inline'"), []);
+});
+
+test("an image that was missing before is no news, whichever page shows it first", async () => {
+  const html = (src: string, policy?: string) => ({ status: 200, type: "text/html", text: `<img src="${src}">`, headers: policy ? { "content-security-policy": policy } : {} });
+  const look = (seen: Array<[string, ReturnType<typeof html>]>) =>
+    brokenPages({
+      app: { port: 3000 },
+      rows: [{ page: { method: "GET", path: "/lists/:id" } }, { page: { method: "GET", path: "/" } }],
+      *allSeen() {
+        for (const [path, answer] of seen) yield { who: "a", path, answer };
+      },
+      get: () => ({ send: async (_: string, path: string) => ({ status: path === "/there.jpg" ? 200 : 404 }) }),
+    } as never);
+  const before = await look([["/", html("/lost.jpg")], ["/lists/1", html("/lost.jpg")], ["/lists/2", html("/there.jpg", "img-src 'none'")]]);
+  const after = await look([["/lists/7", html("/lost.jpg")], ["/", html("/there.jpg")], ["/lists/9", html("/there.jpg", "img-src 'none'")]]);
+  assert.deepEqual([...after.keys()].sort(), [...before.keys()].sort());
+  assert.equal(before.get("needs /lost.jpg"), "/ needs /lost.jpg, which is not given out");
+  assert.equal((await look([["/", html("/there.jpg", "img-src 'none'")]])).size, 1);
+  assert.ok(![...(await look([["/", html("/there.jpg", "img-src 'none'")]])).keys()].some((k) => before.has(k)), "another kind of page that is blocked now is news");
 });
 
 test("cookies that log somebody in need their settings", () => {

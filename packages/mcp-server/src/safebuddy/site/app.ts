@@ -28,22 +28,29 @@ function shownBy(world: World): Shown[] {
   return [...world.allSeen()].map(({ path: address, answer }) => ({ address, ...answer }));
 }
 
-/** What a visitor's browser would miss: parts of a page that the app's own policy blocks, or that are not given out. */
-export async function brokenPages(world: World): Promise<Set<string>> {
+/**
+ * What a visitor's browser would miss: parts of a page that the app's own policy blocks, or that are not given out.
+ * The keys are for comparing two versions. They do not name the page that showed the part first, because
+ * pages are opened at the same time and that can be another one each time.
+ */
+export async function brokenPages(world: World): Promise<Map<string, string>> {
   const base = `http://127.0.0.1:${world.app.port}`;
-  const out = new Set<string>();
+  const out = new Map<string, string>();
+  const kindOf = (address: string): string =>
+    world.rows.find((r) => r.page.method === "GET" && new RegExp(`^${r.page.path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/:\w+/g, "[^/]+")}$`).test(address.split("?")[0]))?.page.path ?? address;
   const parts = new Map<string, string>();
   for (const s of shownBy(world)) {
     if (s.status !== 200 || !/html/i.test(s.type)) continue;
-    for (const what of blockedByOwnPolicy(s, base)) out.add(`${s.address}: the page's own Content-Security-Policy blocks ${what}`);
+    for (const what of blockedByOwnPolicy(s, base)) out.set(`${kindOf(s.address)} blocks ${what}`, `${s.address}: the page's own Content-Security-Policy blocks ${what}`);
     for (const [, src, href] of s.text.matchAll(/<(?:script|img)\b[^>]*\bsrc=["']?([^"'\s>]+)|<link\b[^>]*\bhref=["']?([^"'\s>]+)/gi)) {
       const page = new URL(s.address, base).href;
       const url = URL.canParse(src ?? href, page) ? new URL(src ?? href, page) : null;
       if (url?.origin === base && !parts.has(url.pathname)) parts.set(url.pathname, s.address);
     }
   }
-  await atOnce([...parts].slice(0, MAX_PARTS), async ([part, page]) => {
-    if ((await world.get("nobody").send("GET", decodeURI(part))).status >= 400) out.add(`${page} needs ${part}, which is not given out`);
+  // In a fixed order, so that both versions are asked for the same ones when there are too many.
+  await atOnce([...parts].sort(([a], [b]) => (a < b ? -1 : 1)).slice(0, MAX_PARTS), async ([part, page]) => {
+    if ((await world.get("nobody").send("GET", decodeURI(part))).status >= 400) out.set(`needs ${part}`, `${page} needs ${part}, which is not given out`);
   });
   return out;
 }

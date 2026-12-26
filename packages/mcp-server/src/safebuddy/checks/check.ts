@@ -11,7 +11,9 @@ export interface Check {
   /** Number in the OWASP Application Security Verification Standard 5.0. */
   asvs: string;
   title: string;
-  applies(row: Row): boolean;
+  /** The result does not depend on who may use the page. */
+  whoever?: boolean;
+  applies(row: Row, world: World): boolean;
   run(world: World, row: Row): Promise<Outcome>;
 }
 
@@ -23,7 +25,7 @@ export function findingOf(check: Check, row: Row, o: Outcome): SecurityFinding {
   const { page } = row;
   // A page only admins may use has one cause, whether nobody or a normal user got in.
   const cause = check.id === "login-required" && row.level === "admin" ? "admin-only" : check.id;
-  const proven = o.result === "HOLE PROVEN" && !row.sure;
+  const proven = o.result === "HOLE PROVEN" && !row.sure && !check.whoever;
   return {
     id: createHash("sha256").update(`${check.id} ${page.id}`).digest("hex").slice(0, 10),
     check: check.id,

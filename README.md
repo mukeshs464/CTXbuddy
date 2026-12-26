@@ -237,7 +237,7 @@ Costs from Claude Code's logs use API list prices, like `report`; a `+` means th
 | `job_status` | Waits for a run and returns the result. |
 
 #### SafeBuddy: security
-SafeBuddy attacks a copy of the project's own app on this computer, gives each proven hole to Claude, and repeats the attack to prove the fix. Today it checks access (login, owner, admin, own role), leaked keys, old libraries, headers, cookies, other websites, exposed files and logs. In Claude: *"Use SafeBuddy on this project."* For a website address it does a light check without attacks: `ctx-compile safebuddy site <address>`. What it needs, what it does not check and its safety rules: [docs/SAFEBUDDY.md](docs/SAFEBUDDY.md).
+SafeBuddy attacks a copy of the project's own app on this computer, gives each proven hole to Claude, and repeats the attack to prove the fix. Today it checks access (login, owner, admin, own role), leaked keys, old libraries, headers, cookies, other websites, exposed files, logs, prices, payment messages, private data in the test database and the rights of its user. In Claude: *"Use SafeBuddy on this project."* For a website address it does a light check without attacks: `ctx-compile safebuddy site <address>`. What it needs, what it does not check and its safety rules: [docs/SAFEBUDDY.md](docs/SAFEBUDDY.md).
 
 You can also compile context directly from the CLI:
 

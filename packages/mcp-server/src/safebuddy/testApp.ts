@@ -103,7 +103,7 @@ export class TestApp {
     const { database, env, app } = this.cfg;
     const own = Object.fromEntries(Object.entries(env).map(([k, v]) => [k, v.replaceAll("{copy}", this.dir)]));
     if (database.kind === "url") own[database.variable] = database.url;
-    const ports = [app.port, ...(database.kind === "url" ? [Number(new URL(database.url).port) || 5432] : [])];
+    const ports = [app.port, ...(database.kind === "url" ? [Number(new URL(database.url).port) || (/^m/.test(database.url) ? 3306 : 5432)] : [])];
     return {
       ...this.baseEnv(),
       PORT: String(app.port),
