@@ -102,7 +102,8 @@ function readDatabase(raw: unknown): TestDatabase {
   if (db.inMemory === true) return { kind: "memory" };
   if (typeof db.file === "string") {
     const file = path.normalize(db.file);
-    if (path.isAbsolute(file) || file.split(path.sep).includes("..")) {
+    // The same file is read on Windows and Linux, so both ways to leave the project are refused on both.
+    if (/^(?:[a-z]:|[\\/])/i.test(db.file) || db.file.split(/[\\/]/).includes("..")) {
       throw new Error("database.file must be inside the project: SafeBuddy uses a new file in its own copy, never your database.");
     }
     return { kind: "file", file };

@@ -136,7 +136,7 @@ test("the settings of the version before count, and a check that may not run nev
   assert.equal(pull.cfg?.app.appDir, path.join(r.dir, "shop"), "not in the copy, which is gone");
   assert.match(pull.notes.join(), /changes safebuddy\.yml.*used the settings from before/);
 
-  const refused = await run(r.dir, "change", mayAttack(r.dir, pull.cfg!) ?? undefined);
+  const refused = await run(r.dir, "change", mayAttack(r.dir, pull.cfg!, {}) ?? undefined);
   assert.equal(refused.verdict, "NOT CHECKED");
   assert.match(pullText(refused), /could not be checked[\s\S]*A person has to|person has to allow/i);
   r.branch("elsewhere", { "examples/safebuddy.yml": "users: {}\n" });

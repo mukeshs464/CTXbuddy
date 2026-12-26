@@ -45,7 +45,8 @@ test("no attack without a test database, with a live key, or on an app that runs
   const refuses = (yml: string, why: RegExp, dev?: string) => assert.throws(() => readSafeConfig(project(yml, dev)), why);
   refuses("users: {}\n", /needs a test database/);
   refuses("database: { file: ../real/shop.db }\n", /inside the project/);
-  refuses("database: { file: C:/data/shop.db }\n", /inside the project|needs/);
+  for (const file of ["C:/data/shop.db", "C:shop.db", "/data/shop.db", "'..\\real\\shop.db'", "'\\\\server\\shop.db'", "data/../../shop.db"]) refuses(`database: { file: ${file} }\n`, /inside the project/);
+  assert.deepEqual(readSafeConfig(project("database: { file: data/shop..db }\n")).database, { kind: "file", file: path.join("data", "shop..db") });
   refuses("database: { variable: DATABASE_URL, url: 'postgres://db.example.com/shop_test' }\n", /on this computer/);
   refuses("database: { variable: DATABASE_URL, url: 'postgres://localhost/shop' }\n", /"test" or "safebuddy"/);
   refuses(`database: { inMemory: true }\nenv: { STRIPE_KEY: ${"sk_" + "live_abc123"} }\n`, /live key/);
