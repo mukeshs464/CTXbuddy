@@ -37,7 +37,15 @@ jobs:
 
       - run: npm ci --no-audit --no-fund
       - run: npm run build
-      - run: npm test
+      - run: npm test 2>&1 | tee test.log
+        shell: bash
+
+      # Shows the failing tests on the run page, where they can be read without signing in.
+      - if: failure()
+        shell: bash
+        run: |
+          [ -f test.log ] || exit 0
+          grep -E -A 12 "^ *not ok " test.log | grep -E "^ *(not ok|error:|location:)" | head -20 | while IFS= read -r line; do echo "::error::$line"; done
 
   dashboard:
     name: Build the dashboard

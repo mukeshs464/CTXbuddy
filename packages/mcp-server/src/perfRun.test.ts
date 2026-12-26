@@ -101,7 +101,7 @@ test("a copy installs its own packages, and secrets reach the app only when name
   assert.equal(installCommand(project({ "package.json": deps, "node_modules/a/index.js": "" })), null);
   assert.equal(installCommand(project({ "package.json": "{}" })), null);
 
-  const dir = project({ "devbuddy.yml": "start: {command: node -e process.exit(3), passEnv: [DB_PASSWORD]}\ntest: {command: node t.js}\n", "t.js": "process.exit(4)" });
+  const dir = project({ "devbuddy.yml": "start: {command: node s.js, passEnv: [DB_PASSWORD]}\ntest: {command: node t.js}\n", "s.js": "process.exit(3)", "t.js": "process.exit(4)" });
   const cfg = readAppConfig(path.join(dir, "devbuddy.yml"));
   const env = appEnv(cfg, { DB_PASSWORD: "x", API_KEY: "y", HOME: "h" });
   assert.deepEqual([env.DB_PASSWORD, env.API_KEY, env.HOME], ["x", undefined, "h"]);
