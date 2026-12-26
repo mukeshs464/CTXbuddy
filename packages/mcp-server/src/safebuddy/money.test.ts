@@ -254,7 +254,7 @@ test("the code's own connections: an administrator, or nobody checks who answers
     "db.js": "const pool = new Pool({ user: 'shop', ssl: { rejectUnauthorized: false } });\n",
     "local.js": "connect('postgres://postgres@localhost/shop');\n// user: 'root'\n",
     "test/db.js": "const c = { user: 'root' };\n",
-    "users.js": "const user = 'asha'; const role = { user: 'admin' };\n",
+    "users.js": "/** Such as user: 'root' */\nconst user = 'asha'; const role = { user: 'admin' };\n",
   });
   const found = connectionFindings(dir, ["docker-compose.yml", "db.js", "local.js", "test/db.js", "users.js"]);
   assert.deepEqual(found.map((f) => `${f.result} ${f.check} ${f.file}:${f.line}`), ["POSSIBLE database-rights docker-compose.yml:2", "POSSIBLE connection-settings db.js:1"]);

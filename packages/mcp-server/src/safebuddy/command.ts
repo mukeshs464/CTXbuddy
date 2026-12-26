@@ -1,4 +1,5 @@
 /** `ctx-compile safebuddy`: the same check without Claude, and the two things only a person may do. */
+import fs from "node:fs";
 import path from "node:path";
 import { createInterface } from "node:readline/promises";
 import { ContextCompiler } from "@ctx-compile/compiler";
@@ -7,6 +8,7 @@ import { accessTable } from "./access.js";
 import { readSafeConfig, type SafeConfig } from "./config.js";
 import { accept } from "./history.js";
 import { latestCheck } from "./report.js";
+import { reportSarif } from "./sarif.js";
 import { checkAddress, siteText } from "./site/address.js";
 import { findPages } from "./surface.js";
 import { TestApp } from "./testApp.js";
@@ -35,13 +37,13 @@ function whatRuns(cfg: SafeConfig): string[] {
 }
 
 export async function safebuddyCommand(argv: string[]): Promise<number> {
-  const verbs = ["map", "approve", "accept", "code", "site"];
+  const verbs = ["map", "approve", "accept", "code", "site", "sarif"];
   const verb = verbs.includes(argv[0]) ? argv[0] : "check";
   const rest = verb === "check" ? argv : argv.slice(1);
   const options: Record<string, string> = {};
   const plain: string[] = [];
   for (let i = 0; i < rest.length; i++) {
-    if (["--ref", "--hours", "--because"].includes(rest[i]) && rest[i + 1]) options[rest[i].slice(2)] = rest[++i];
+    if (["--ref", "--hours", "--because", "--out"].includes(rest[i]) && rest[i + 1]) options[rest[i].slice(2)] = rest[++i];
     else if (rest[i].startsWith("-")) throw new Error(`safebuddy: unexpected argument ${rest[i]}`);
     else plain.push(rest[i]);
   }
@@ -59,6 +61,14 @@ export async function safebuddyCommand(argv: string[]): Promise<number> {
     if (!(await askPerson(`Accept hole ${hole} and leave it open?`))) return 1;
     const h = accept(repoPath, hole, options.because, latestCheck(repoPath));
     console.log(`Accepted: ${h.page}, ${h.check}. Later reports still show it, with your reason.`);
+    return 0;
+  }
+  if (verb === "sarif") {
+    const last = latestCheck(repoPath);
+    if (!last) throw new Error("This project has no security check yet. Run one first.");
+    const text = `${JSON.stringify(reportSarif(repoPath, last), null, 2)}\n`;
+    if (options.out) fs.writeFileSync(options.out, text, "utf-8");
+    else process.stdout.write(text);
     return 0;
   }
   const compiler = new ContextCompiler();

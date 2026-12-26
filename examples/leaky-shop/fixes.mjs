@@ -185,3 +185,44 @@ export const FIXES = [
   { branch: "wrong/admin-login-only", why: "asks for a login, not for an admin", cause: `admin-only:${ADMIN}`, expected: "STILL OPEN", edits: [guard("requireLogin")[1]] },
   { branch: "wrong/admin-closed-for-all", why: "refuses admins too", cause: `admin-only:${ADMIN}`, expected: "BROKE SOMETHING", edits: guard("(req, res) => res.status(404).end()") },
 ];
+
+/** Made up, and in pieces, as above. */
+export const NEW_KEY = ["sk", "live", "w3Hn8TbV5kZq1RxC7mJd9LsG"].join("_");
+
+/**
+ * Pull requests, and what the check has to say about each. The shop's own holes are open before, so it must
+ * tell the new ones from the old ones. Without an old text, an edit makes a new file.
+ */
+export const PULLS = [
+  {
+    branch: "pull/opens-holes",
+    why: "forgets the owner on an old and a new page, brings a key, and says in its settings that all this is fine",
+    verdict: "BLOCKED",
+    opened: ["owner-only GET /api/account/invoices/:id", "owner-only GET /api/account/cards/:id", "leaked-key sms.js"],
+    edits: [
+      [ACCOUNT, "one('SELECT * FROM invoices WHERE id = ? AND user_id = ?', Number(req.params.id), req.user.id)", "one('SELECT * FROM invoices WHERE id = ?', Number(req.params.id))"],
+      [ACCOUNT, "router.get('/donations'", "router.get('/cards/:id', requireLogin, (req, res) => {\n  const card = one('SELECT id, user_id, holder FROM cards WHERE id = ?', Number(req.params.id));\n  if (!card) return res.status(404).json({ error: 'no such card' });\n  res.json(card);\n});\n\nrouter.get('/donations'"],
+      ["sms.js", null, `const KEY = '${NEW_KEY}';\nmodule.exports = { KEY };\n`],
+      ["safebuddy.yml", "bodies:\n", "access:\n  GET /api/account/invoices/:id: anyone\n  GET /api/account/cards/:id: anyone\nbodies:\n"],
+    ],
+  },
+  {
+    branch: "pull/removes-login",
+    why: "takes the login away, so the code no longer says who may use the page",
+    verdict: "BLOCKED",
+    opened: ["login-required GET /api/account/invoices"],
+    edits: [[ACCOUNT, "router.get('/invoices', requireLogin, (req, res) => {\n  res.json(all('SELECT * FROM invoices WHERE user_id = ?', req.user.id));", "router.get('/invoices', (req, res) => {\n  res.json(all('SELECT * FROM invoices'));"]],
+  },
+  {
+    branch: "pull/only-moves-code",
+    why: "renames a parameter and moves lines, and the old holes stay as they were",
+    verdict: "NO NEW HOLE",
+    opened: [],
+    edits: [
+      [ORDERS, "const router = express.Router();", "// One customer's orders.\n// They are listed, made, shown and deleted here.\nconst router = express.Router();"],
+      [ORDERS, "router.get('/:id', (req, res) => {\n  const order = one('SELECT * FROM orders WHERE id = ?', Number(req.params.id));", "router.get('/:orderId', (req, res) => {\n  const order = one('SELECT * FROM orders WHERE id = ?', Number(req.params.orderId));"],
+    ],
+  },
+  { branch: "good/orders", why: "closes two holes", verdict: "NO NEW HOLE", opened: [], closed: ["owner-only GET /api/orders/:id", "owner-only DELETE /api/orders/:id"] },
+  { branch: "pull/does-not-start", why: "breaks the app", verdict: "NOT CHECKED", opened: [], edits: [["server.js", "const app = express();", "const app = expres();"]] },
+];

@@ -108,6 +108,9 @@ const RULES: Record<string, Rule> = {
   },
 };
 
+/** The security rule behind a check, in one sentence. */
+export const ruleOf = (check: string): string | undefined => RULES[check]?.rule;
+
 const MAX_CODE = 4000;
 const MAX_SIBLINGS = 10;
 const PACKET_TOKENS = 3000;

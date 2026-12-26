@@ -68,11 +68,13 @@ export interface SafeConfig {
   skip: string[];
   /** False: names and versions of libraries are not sent to the public list. */
   libraries: boolean;
+  /** A person allowed the attacks on GitHub's own computers, for pull requests. */
+  onGitHub: boolean;
 }
 
 type Section = Record<string, unknown>;
 const isSection = (v: unknown): v is Section => typeof v === "object" && v !== null && !Array.isArray(v);
-const KNOWN = ["app", "database", "setup", "env", "users", "login", "make", "access", "bodies", "pages", "libraries", "webhooks"];
+const KNOWN = ["app", "database", "setup", "env", "users", "login", "make", "access", "bodies", "pages", "libraries", "webhooks", "onGitHub"];
 
 /** Keys that work on real money or real accounts. A run with one of these stops. */
 const LIVE_KEY = /\b(?:[sr]k_live_|rzp_live_|whsec_live|AKIA[0-9A-Z]{16}\b|ghp_\w{30}|xox[bp]-\d)/;
@@ -213,6 +215,7 @@ export function readSafeConfig(repoPath: string, name = CONFIG_NAME): SafeConfig
     only: list(pages.only),
     skip: list(pages.skip),
     libraries: root.libraries !== false,
+    onGitHub: root.onGitHub === true,
   };
 }
 

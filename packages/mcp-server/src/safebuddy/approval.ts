@@ -26,6 +26,16 @@ export function checkSecurityApproval(repoPath: string, cfg: SafeConfig, now = n
   return null;
 }
 
+/**
+ * The same question for a pull request. GitHub's computers are made new for each run and thrown away afterwards, and
+ * nobody is there to answer, so a person allows it once, in the safebuddy.yml of the main branch.
+ */
+export function mayAttack(repoPath: string, cfg: SafeConfig, env: NodeJS.ProcessEnv = process.env): string | null {
+  if (env.GITHUB_ACTIONS !== "true") return checkSecurityApproval(repoPath, cfg);
+  if (env.RUNNER_ENVIRONMENT !== "github-hosted") return "On GitHub, SafeBuddy attacks only on the computers that GitHub provides, never on your own runner.";
+  return cfg.onGitHub ? null : "Nobody allowed the attacks on GitHub yet. A person can do that with `onGitHub: true` in the safebuddy.yml of the main branch.";
+}
+
 export function writeSecurityApproval(repoPath: string, cfg: SafeConfig, hours: number, now = new Date()): string {
   if (!(hours > 0 && hours <= MAX_HOURS)) throw new Error(`hours must be more than 0 and at most ${MAX_HOURS}`);
   const expiresAt = new Date(now.getTime() + hours * 3600_000).toISOString();

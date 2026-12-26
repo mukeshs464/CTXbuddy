@@ -21,7 +21,7 @@ export function connectionFindings(dir: string, files: string[]): SecurityFindin
       if (!out.some((f) => f.check === check && f.file === file)) out.push(projectFinding({ check, asvs, place: `${file}, connection`, cause: `${check}:${file}`, result: "POSSIBLE", severity: "medium", file, line: line + 1, reason }));
     };
     lines.forEach((l, i) => {
-      if (l.length > 2000 || /^\s*(?:#|\/\/|\*)/.test(l)) return;
+      if (l.length > 2000 || /^\s*(?:#|\/\/|\/?\*)/.test(l)) return;
       const [, name, host] = ADDRESS.exec(l) ?? [];
       const user = name ?? USER.exec(l)?.[1];
       if (user && !(host && HERE.test(host))) add("database-rights", "13.2.2", i, `line ${i + 1} connects to the database as "${user}", which is usually its administrator. The app needs a user of its own that may only read and write its tables`);

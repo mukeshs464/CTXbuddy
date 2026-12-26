@@ -1,8 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
-import { SECURITY_RESULTS, SEVERITIES, securityReportSchema, type SecurityFinding, type SecurityReport } from "@ctx-compile/contract";
+import { SECURITY_RESULTS, SEVERITIES, type SecurityFinding, type SecurityReport } from "@ctx-compile/contract";
 import { ensurePerfDir } from "../devbuddy.js";
 import type { History } from "./history.js";
+import { savedReports } from "./saved.js";
 
 export function saveReport(repoPath: string, report: SecurityReport): string {
   const file = path.join(ensurePerfDir(repoPath, "security"), `${report.runId}.json`);
@@ -12,16 +13,9 @@ export function saveReport(repoPath: string, report: SecurityReport): string {
 
 /** The newest check, or null. With a cause: the newest one that looked for holes of that kind. */
 export function latestCheck(repoPath: string, cause?: string): SecurityReport | null {
-  const dir = ensurePerfDir(repoPath, "security");
   const kind = cause?.split(":")[0];
-  const time = (f: string) => f.replace(/^\w+-/, "");
-  for (const f of fs.readdirSync(dir).filter((n) => /^(?:check|code)-.*\.json$/.test(n)).sort((a, b) => (time(a) < time(b) ? 1 : -1))) {
-    try {
-      const r = securityReportSchema.safeParse(JSON.parse(fs.readFileSync(path.join(dir, f), "utf-8")));
-      if (r.success && (!kind || r.data.findings.some((x) => x.cause.split(":")[0] === kind))) return r.data;
-    } catch {
-      // half-written or edited by hand: look at the one before
-    }
+  for (const r of savedReports(repoPath, ["check", "code"])) {
+    if (!kind || r.findings.some((x) => x.cause.split(":")[0] === kind)) return r;
   }
   return null;
 }

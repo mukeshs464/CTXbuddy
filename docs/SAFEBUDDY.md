@@ -60,6 +60,40 @@ Only the keys and libraries, without starting the app: `cli.js safebuddy code <p
 
 `cli.js safebuddy map <project folder>` only shows the pages and who may use them; it starts no app. For Django it loads the project's code to ask for its pages.
 
+The results stay in `.perf/security/`. To see them as a page: `cli.js dashboard <project folder>`, then **SafeBuddy** in the menu. It shows the holes with their proof, what a person has to look at, what was not checked and why, and the fixes that were tried. It only reads what is saved, and only this computer can open it.
+
+## On a pull request
+
+A pull request that opens a proven hole is blocked, with the proof in a comment.
+
+1. Copy [`examples/safebuddy-pull-request.yml`](../examples/safebuddy-pull-request.yml) to `.github/workflows/` in your project.
+2. Allow the attacks there: write `onGitHub: true` in the `safebuddy.yml` of the main branch. Nothing else can allow it, also not the pull request itself.
+3. In the repository's settings, require the check "No new security hole" before merging. Without this, GitHub shows the result but lets everybody merge.
+
+The same on your computer, for the open branch:
+
+```bash
+node packages/pr-bot/dist/cli.js safebuddy --repo <project folder> --base origin/main
+```
+
+Both versions of the app are attacked in the same way, and only what is new counts:
+
+| Result | When | Ends with |
+|---|---|---|
+| BLOCKED | A hole is proven that was not there before, or that could not be tested before | 1 |
+| NO NEW HOLE | Nothing new was proven. That is not the same as "safe": the comment says what could not be checked | 0 |
+| NOT CHECKED | The new version does not start, or nobody allowed the attacks | 2 |
+
+- **A pull request cannot turn its own check off.** The settings of the version before are used, and a page keeps who may use it when its guard is removed. The comment says so when the settings change.
+- **Old holes are counted and not described,** because others may read the comment. Run SafeBuddy on your computer to see them.
+- **Without a `safebuddy.yml`** only new keys and libraries are compared. This works for any language.
+- It runs only on computers that GitHub provides, which are thrown away after each run.
+- The app's own code runs in the same job as the check. So it protects from mistakes, and not from somebody who writes code to trick it. Look at pull requests from strangers, and at changes in `.github/workflows/`, yourself.
+
+**GitHub's Security page.** `--sarif <file>` saves the new holes in SARIF, the format that GitHub shows under Security and next to the changed lines. For the last check on your computer: `cli.js safebuddy sarif <project folder> --out <file>`. That file names every open hole, so upload it only where strangers cannot read it. Private repositories need GitHub Code Security for this page; the check and the comment work without it.
+
+**Tried so far:** on Windows with the practice shop, and with a stand-in for GitHub. It has not run on GitHub itself yet.
+
 ## Only a website address
 
 ```bash
@@ -136,7 +170,7 @@ bodies:                      # a valid request for a page, when SafeBuddy cannot
   POST /api/checkout: { productId: 1, quantity: 2 }
 ```
 
-`libraries: false` turns the question to osv.dev off.
+`libraries: false` turns the question to osv.dev off. `onGitHub: true` allows the attacks for [pull requests](#on-a-pull-request) on GitHub's computers.
 
 Only `database` is required, but without two users most checks end as NOT CHECKED.
 
@@ -173,6 +207,8 @@ This also works for a POSSIBLE result. Only a person can do this. Later reports 
 | `examples/oscar-practice`: a local copy of django-oscar, a real shop. The holes are ours; django-oscar does not have them | `node examples/oscar-practice/score.mjs <clone> <its Python>` |
 
 Both print the holes found and missed, false alarms, and the verdict on every good and wrong fix.
+
+`node examples/leaky-shop/pulls.mjs` checks five pull requests to the small shop: one opens three holes and calls them fine in its settings, one removes a login, one only moves code, one closes two holes, and one does not start.
 
 ## Where the ideas come from
 

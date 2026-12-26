@@ -14,6 +14,7 @@
   },
   "dependencies": {
     "@ctx-compile/compiler": "*",
+    "@ctx-compile/mcp-server": "*",
     "@ctx-compile/router": "*"
   },
   "devDependencies": {

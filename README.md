@@ -237,7 +237,7 @@ Costs from Claude Code's logs use API list prices, like `report`; a `+` means th
 | `job_status` | Waits for a run and returns the result. |
 
 #### SafeBuddy: security
-SafeBuddy attacks a copy of the project's own app on this computer, gives each proven hole to Claude, and repeats the attack to prove the fix. Today it checks access (login, owner, admin, own role), leaked keys, old libraries, headers, cookies, other websites, exposed files, logs, prices, payment messages, private data in the test database and the rights of its user. In Claude: *"Use SafeBuddy on this project."* For a website address it does a light check without attacks: `ctx-compile safebuddy site <address>`. What it needs, what it does not check and its safety rules: [docs/SAFEBUDDY.md](docs/SAFEBUDDY.md).
+SafeBuddy attacks a copy of the project's own app on this computer, gives each proven hole to Claude, and repeats the attack to prove the fix. Today it checks access (login, owner, admin, own role), leaked keys, old libraries, headers, cookies, other websites, exposed files, logs, prices, payment messages, private data in the test database and the rights of its user. In Claude: *"Use SafeBuddy on this project."* For a website address it does a light check without attacks: `ctx-compile safebuddy site <address>`. The dashboard shows the results, and [a check for GitHub](docs/SAFEBUDDY.md#on-a-pull-request) blocks pull requests that open a proven hole. What it needs, what it does not check and its safety rules: [docs/SAFEBUDDY.md](docs/SAFEBUDDY.md).
 
 You can also compile context directly from the CLI:
 
@@ -279,6 +279,8 @@ npm run pr-bot -- --repo . --changed packages/compiler/src/packer.ts,packages/co
 
 Or enable automated Pull Request comments via [.github/workflows/ctx-pr-bot.yml](.github/workflows/ctx-pr-bot.yml) — on every PR open/sync, the bot computes AST blast radius (`LOW` / `MEDIUM` / `HIGH` risk, impacted symbols, cross-file hops, token & cost savings, recommended Fast/Frontier review model) and idempotently posts or updates a single PR comment (`<!-- ctx-compile-pr-bot -->`).
 
+`ctx-pr-bot safebuddy --base origin/main` is the security check for pull requests. It ends with an error when the change opens a proven hole: [docs/SAFEBUDDY.md](docs/SAFEBUDDY.md#on-a-pull-request).
+
 ### Production Deployment (Docker, Render, Vercel)
 - **Docker Compose (Full Stack):** Boot the Router API (port `4100`, persistent SQLite volume `ctx_data:/data`) + Web Dashboard (port `4173`):
   ```bash
@@ -295,12 +297,12 @@ Or enable automated Pull Request comments via [.github/workflows/ctx-pr-bot.yml]
 .
 ├── .github/workflows/
 │   ├── tests.yml      # Build and all tests on Linux and Windows, on every push
-│   └── ctx-pr-bot.yml # Automated GitHub Action posting AST blast-radius PR comments
+│   └── ctx-pr-bot.yml # Blast-radius comment and security check on every pull request
 ├── packages/
 │   ├── compiler/      # @ctx-compile/compiler — Tree-sitter AST parser, .ctxignore, incremental cache, RepoWatcher, ranking, packer
 │   ├── mcp-server/    # @ctx-compile/mcp-server — MCP stdio server, CLI compiler, and `ctx-compile init` auto-installer
 │   ├── router/        # @ctx-compile/router — SQLite SaaS store, scoped API keys, complexity router, Tree-sitter syntax gate, GitHub loader, OpenAI proxy
-│   └── pr-bot/        # @ctx-compile/pr-bot — PR diff blast-radius analyzer and idempotent GitHub comment poster
+│   └── pr-bot/        # @ctx-compile/pr-bot — PR diff blast-radius analyzer, SafeBuddy's check for pull requests, and idempotent GitHub comment poster
 ├── apps/
 │   └── web/           # React 19 + Vite + Tailwind + React Flow dashboard (Simple, Compare, Pro, Workspaces, Connect Agent) + vercel.json
 ├── examples/          # Practice apps with planted holes that test SafeBuddy

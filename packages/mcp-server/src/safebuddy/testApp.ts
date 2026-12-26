@@ -82,7 +82,9 @@ export class TestApp {
   };
 
   tail(lines = 12): string {
-    return this.output.trim().split(/\r?\n/).slice(-lines).join("\n");
+    // The language's own lines would push out the one that says what is wrong; the copy's folder tells nobody anything.
+    const all = this.output.trim().replaceAll(this.dir + path.sep, "").split(/\r?\n/);
+    return all.filter((l) => !/^\s+at .*(?:node:|node_modules)/.test(l)).slice(-lines).join("\n");
   }
 
   private baseEnv(): NodeJS.ProcessEnv {

@@ -60,4 +60,15 @@ export function accessTable(cfg: SafeConfig, pages: Page[]): Row[] {
   });
 }
 
+/** The same page or hole in two versions, also when a parameter got another name. */
+export const withoutNames = (page: string): string => page.replace(/:[A-Za-z_]\w*/g, ":");
+
+/** Pages that were there before keep who may use them. Where that was not clear, the new code may say it. */
+export function keepLevels(rows: Row[], before: AccessRow[]): void {
+  for (const r of rows) {
+    const old = before.find((b) => withoutNames(b.page) === withoutNames(r.page.id));
+    if (old && (old.sure || !r.sure)) Object.assign(r, { level: old.level, sure: old.sure, why: old.why });
+  }
+}
+
 export const toAccessRow = (r: Row): AccessRow => ({ page: r.page.id, level: r.level, sure: r.sure, why: r.why, guards: r.page.guards });

@@ -323,6 +323,7 @@ async function main(): Promise<void> {
         "  ctx-compile init [--target antigravity|claude|cursor|all] [--dry-run] [--config-path <path>]",
         "  ctx-compile safebuddy [map|approve|code] [project folder] [--ref <branch>] [--hours 8]",
         "  ctx-compile safebuddy site <website address>",
+        "  ctx-compile safebuddy sarif [project folder] [--out <file>]",
         '  ctx-compile safebuddy accept <hole id> --because "<reason>" [project folder]',
         '  ctx-compile approve [--repo <path>] --endpoint "<METHOD> <path>|*" [--endpoint ...] [--hours 8]',
       ].join("\n")

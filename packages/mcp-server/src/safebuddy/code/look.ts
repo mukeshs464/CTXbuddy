@@ -7,6 +7,9 @@ import { libraryFindings, loads, type LibraryLook, type LookUp } from "./librari
 
 export const isCodeCause = (cause: string): boolean => /^(?:leaked-key|old-library):/.test(cause);
 
+/** Found by reading the code, without starting the app. */
+export const ofCode = (f: SecurityFinding): boolean => /^(?:leaked-key|key-in-history|old-library|connection-settings)$/.test(f.check) || f.page.endsWith(", connection");
+
 export interface CodeLook {
   findings: SecurityFinding[];
   keys: FoundKey[];
@@ -62,7 +65,7 @@ function loadedIn(dir: string, files: string[], names: string[]): Map<string, st
 }
 
 /** `lodash (package.json)`: the name in front. */
-const libraryOf = (f: SecurityFinding): string => f.page.replace(/ \([^()]*\)$/, "");
+export const libraryOf = (f: SecurityFinding): string => f.page.replace(/ \([^()]*\)$/, "");
 
 /** The holes of one cause in two versions. A key counts as gone only when it stands nowhere new. */
 export async function compareCode(o: { repoPath: string; old: string; fix: string; cause: string; holes: SecurityFinding[]; askPublicList: boolean; lookUp?: LookUp }) {

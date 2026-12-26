@@ -1,9 +1,9 @@
-/** Makes a Git repository of the shop, with one branch per fix: `node make-repo.mjs <new folder>` */
+/** Makes a Git repository of the shop, with one branch per fix and pull request: `node make-repo.mjs <new folder>` */
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { FIXES, FORGOTTEN, PLANTED } from "./fixes.mjs";
+import { FIXES, FORGOTTEN, PLANTED, PULLS } from "./fixes.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
@@ -15,6 +15,10 @@ export function makeRepo(dir) {
   const change = (edits, name) => {
     for (const [file, from, to] of edits) {
       const at = path.join(dir, file);
+      if (from === null) {
+        fs.writeFileSync(at, to);
+        continue;
+      }
       const text = fs.readFileSync(at, "utf-8").replace(/\r\n/g, "\n");
       if (!text.includes(from)) throw new Error(`${name}: "${from}" is not in ${file}`);
       fs.writeFileSync(at, text.replace(from, () => to));
@@ -28,10 +32,11 @@ export function makeRepo(dir) {
   git("commit", "-qm", "leaky-shop, with planted holes");
   git("rm", "-q", forgotten);
   git("commit", "-qm", "Remove the deploy script");
-  for (const fix of FIXES) {
+  for (const fix of [...FIXES, ...PULLS.filter((p) => p.edits)]) {
     git("checkout", "-q", "-b", fix.branch, "main");
     change(fix.edits, fix.branch);
-    git("commit", "-qam", fix.branch);
+    git("add", "-A");
+    git("commit", "-qm", fix.branch);
   }
   git("checkout", "-q", "main");
 }

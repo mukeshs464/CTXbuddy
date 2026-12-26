@@ -6,6 +6,7 @@ import { ADMIN_TOKEN_HEADER, callerOf, localControlAllowed, originAllowed, readA
 import { GitHubRepoValidationError } from "./githubRepo.js";
 import { AdaptiveRouter } from "./proxy.js";
 import { readRecent, readReport } from "@ctx-compile/mcp-server/report";
+import { readSecurity } from "@ctx-compile/mcp-server/security";
 import { listEvidence } from "./perfEvidence.js";
 import { serveWeb } from "./webFiles.js";
 import { DevBuddyBridge } from "./devbuddyBridge.js";
@@ -468,6 +469,15 @@ export function createRouterServer(
         const days = Math.min(90, Math.max(1, Number(url.searchParams.get("days")) || 7));
         const [report, recent] = await Promise.all([readReport(repoPath, days), readRecent().catch(() => null)]);
         sendJson(res, 200, { ...report, recent });
+        return;
+      }
+
+      if (method === "GET" && pathname === "/api/security") {
+        if (!localControlAllowed(req)) {
+          sendJson(res, 403, { error: "This shows open holes of your app, so only this computer's dashboard can read it." });
+          return;
+        }
+        sendJson(res, 200, readSecurity(url.searchParams.get("repoPath")?.trim() || router.getDefaultRepoPath()));
         return;
       }
 

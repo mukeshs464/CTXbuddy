@@ -2,7 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { FixVerdict, SecurityReport } from "@ctx-compile/contract";
-import { ensurePerfDir } from "../devbuddy.js";
+import { ensurePerfDir, PERF_DIR } from "../devbuddy.js";
 
 export interface HoleRecord {
   id: string;
@@ -25,11 +25,11 @@ export interface History {
 
 export const MAX_TRIES = 3;
 
-const fileOf = (repoPath: string) => path.join(ensurePerfDir(repoPath, "security"), "history.json");
+const NAME = "history.json";
 
 export function readHistory(repoPath: string): History {
   try {
-    const h = JSON.parse(fs.readFileSync(fileOf(repoPath), "utf-8")) as Partial<History>;
+    const h = JSON.parse(fs.readFileSync(path.join(repoPath, PERF_DIR, "security", NAME), "utf-8")) as Partial<History>;
     return { holes: h.holes ?? [], tries: h.tries ?? {} };
   } catch {
     return { holes: [], tries: {} };
@@ -37,7 +37,7 @@ export function readHistory(repoPath: string): History {
 }
 
 export function writeHistory(repoPath: string, h: History): void {
-  fs.writeFileSync(fileOf(repoPath), `${JSON.stringify(h, null, 2)}\n`, "utf-8");
+  fs.writeFileSync(path.join(ensurePerfDir(repoPath, "security"), NAME), `${JSON.stringify(h, null, 2)}\n`, "utf-8");
 }
 
 /** Adds a full check. A hole that was not tested this time keeps its state. */

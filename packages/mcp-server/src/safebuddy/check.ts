@@ -2,14 +2,14 @@
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import type { ContextCompiler } from "@ctx-compile/compiler";
-import type { SecurityFinding, SecurityReport } from "@ctx-compile/contract";
+import type { AccessRow, SecurityFinding, SecurityReport } from "@ctx-compile/contract";
 import { copyAt } from "../proofBase.js";
-import { accessTable, toAccessRow, type Row } from "./access.js";
+import { accessTable, keepLevels, toAccessRow, type Row } from "./access.js";
 import { ACCESS_CHECKS } from "./checks/access.js";
 import { findingOf, type Check } from "./checks/check.js";
 import { MONEY_CHECKS } from "./checks/money.js";
 import { WEBHOOK_CHECKS } from "./checks/webhooks.js";
-import { lookAtCode } from "./code/look.js";
+import { lookAtCode, type CodeLook } from "./code/look.js";
 import type { SafeConfig } from "./config.js";
 import { dataFindings } from "./data/stored.js";
 import { atOnce } from "./pool.js";
@@ -87,12 +87,23 @@ export function newRunId(kind: string, now = new Date()): string {
   return `${kind}-${now.toISOString().replace(/[-:]/g, "").replace(/\..*$/, "")}`;
 }
 
-export async function runCheck(o: { repoPath: string; cfg: SafeConfig; compiler: ContextCompiler; say: Say; ref?: string }): Promise<SecurityReport> {
+export async function runCheck(o: {
+  repoPath: string;
+  cfg: SafeConfig;
+  compiler: ContextCompiler;
+  say: Say;
+  ref?: string;
+  /** What was already read of this commit. */
+  code?: CodeLook;
+  /** Who may use what in the version before: removing a guard does not make a page public. */
+  access?: AccessRow[];
+}): Promise<SecurityReport> {
   const commit = commitOf(o.repoPath, o.ref);
-  o.say("Looking for keys in the code and its Git history, and for old libraries");
-  const reading = lookAtCode({ repoPath: o.repoPath, commit, askPublicList: o.cfg.libraries, history: true });
+  if (!o.code) o.say("Looking for keys in the code and its Git history, and for old libraries");
+  const reading = o.code ? Promise.resolve(o.code) : lookAtCode({ repoPath: o.repoPath, commit, askPublicList: o.cfg.libraries, history: true });
   reading.catch(() => {}); // when the app fails first, that is the error to report
   return withApp({ ...o, commit }, async (world) => {
+    if (o.access) keepLevels(world.rows, o.access);
     const settings = await settingsFindings(world);
     const attacks = await attackAll(world, o.say);
     // Last, so that everything the app stored from the requests is looked at too.

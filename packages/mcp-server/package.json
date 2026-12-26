@@ -12,6 +12,14 @@
     "./report": {
       "types": "./dist/report.d.ts",
       "default": "./dist/report.js"
+    },
+    "./security": {
+      "types": "./dist/safebuddy/saved.d.ts",
+      "default": "./dist/safebuddy/saved.js"
+    },
+    "./pull-request": {
+      "types": "./dist/safebuddy/pullRequest.d.ts",
+      "default": "./dist/safebuddy/pullRequest.js"
     }
   },
   "bin": {
