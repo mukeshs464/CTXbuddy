@@ -12,6 +12,7 @@ export const CHECK_NAMES: Record<string, { topic: string; hole: string }> = {
   "database-rights": { topic: "Database rights", hole: "The app is an administrator of its database" },
   "connection-settings": { topic: "Connections", hole: "A connection is not protected" },
   "leaked-key": { topic: "Keys", hole: "A key or password is in the code" },
+  "key-before-commit": { topic: "Before a commit", hole: "A key is about to be committed" },
   "key-in-history": { topic: "Git history", hole: "A key is in the Git history" },
   "old-library": { topic: "Libraries", hole: "A library has a known problem" },
   "security-headers": { topic: "Headers", hole: "A protecting header is missing" },

@@ -155,6 +155,41 @@ export async function keysInFiles(dir: string): Promise<{ keys: FoundKey[]; file
   return { keys, files: files.length, program: lines !== null };
 }
 
+/**
+ * Keys in changes that are not committed yet, also in new files that Git does not ignore: before the
+ * commit a key is easy to take out, and after it everybody with the repository has it.
+ */
+export async function keysBeforeCommit(repoPath: string): Promise<SecurityFinding[]> {
+  const lists = await Promise.all([
+    git(repoPath, ["ls-files", "-z", "--modified", "--others", "--exclude-standard"]),
+    git(repoPath, ["diff", "--cached", "--name-only", "--relative", "--diff-filter=d", "-z"]),
+  ]);
+  const files = new Set(lists.flatMap((l) => (l?.code === 0 ? l.out.split("\0") : [])).filter((f) => f && !NOT_OURS.test(f)));
+  const findings: SecurityFinding[] = [];
+  for (const file of files) {
+    const text = readText(repoPath, file);
+    if (text === null) continue;
+    // What the last commit has already is a leaked key, and is listed there.
+    const saved = await git(repoPath, ["show", `HEAD:./${file}`]);
+    const sure = keysIn(file, text).filter((k) => k.sure && !(saved?.code === 0 && saved.out.includes(k.value)));
+    if (sure.length === 0) continue;
+    findings.push(
+      projectFinding({
+        check: "key-before-commit",
+        asvs: ASVS,
+        place: `${file} (not committed)`,
+        file,
+        line: sure[0].line,
+        result: "POSSIBLE",
+        severity: "high",
+        reason: `${listed(sure)}. Take it out, or let Git ignore the file, before you commit`,
+        cause: `key-before-commit:${file}`,
+      })
+    );
+  }
+  return findings;
+}
+
 const HISTORY_WORDS = "AKIA|ASIA|gh[pousr]_|github_pat_|glpat-|k_live_|xox[abprs]-|(^|[^a-z])sk-[A-Za-z0-9_-]{20}|SG\\.[A-Za-z0-9_-]{22}|npm_[A-Za-z0-9]{36}|PRIVATE KEY|://[^ ]*:[^ ]*@";
 
 /** Keys that were in a file once: `git log` shows every line that was ever added. */

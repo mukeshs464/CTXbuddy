@@ -145,7 +145,7 @@ node packages/mcp-server/dist/cli.js prove <project folder> --commit <a commit w
 - **`audit`** replays Claude Code's logs of the last 30 days (`--days`), on your computer only. The size of every request is the exact number from the log. How a request splits up is counted with another tokenizer and scaled to the exact size of the chat's first request.
 - **`slim`** names a connector or plugin when no chat of this project used it in that time, or when the same tools are there twice. `--more` adds Claude Code's own tools that were never used, such as the second shell on Windows. It writes only to the project's `.claude/settings.local.json` and needs `--apply`. After your next chat, run it again: it then shows the measured size before and after.
 - **`prove`** copies the project to the temp folder several times, gives each copy the same task, and lets your check decide what is right. With `--commit`, Claude starts from the version before that commit and never sees its tests. Code works out the verdict: SAVES TOKENS, NO CLEAR DIFFERENCE, COSTS MORE, WORSE RESULT or NOT PROVEN. It uses your own Claude plan or credit, so it starts only with `--yes`.
-- While you work, a hook leaves out lines that a chat already shows, for example of a file printed twice, and says where they are. Results of tests are never left out this way, a helper agent has a memory of its own, `/compact` clears it, and when Claude makes the same call again it gets everything. Only hashes of the lines are stored.
+- While you work, a hook leaves out lines that a chat already shows, for example of a file printed twice, and says where they are. Results of tests are never left out this way, a helper agent has a memory of its own, `/compact` clears it, and when Claude makes the same call again it gets everything. Stored are only hashes of the lines and which call showed them, for three days.
 
 Measured results, with their limits: [benchmarks/COMPARISON.md](benchmarks/COMPARISON.md).
 
@@ -244,10 +244,11 @@ Opus 5.5 high | context 84k (42%) | chat $1.23 | 5h $8.40, 61% used, full about 
 Costs from Claude Code's logs use API list prices, like `report`; a `+` means that a model has no price. Each run reads only what was added to the logs since the run before, and `setup` reads the older ones ahead. A narrow window gets shorter parts first, then fewer. To choose and order the parts, add `--show model,context,today` to its command in `.claude/settings.local.json` (`setup` keeps it); `NO_COLOR` turns colours off. Claude Code documents the status line for its terminal app; the desktop app may not show it, but the dashboard has the same numbers.
 
 #### Performance tools
-`diagnose` and `prove_fix` run [DevBuddy](PRODUCT_CONTEXT.md) on this machine; its jars must be built in a `devbuddy` folder next to this one. Both send load to the app, so a person must allow it first: `node packages/mcp-server/dist/cli.js approve --repo <project folder> --endpoint "*" --hours 2`.
+`sustain`, `diagnose` and `prove_fix` run [DevBuddy](PRODUCT_CONTEXT.md) on this machine; its jars must be built in a `devbuddy` folder next to this one. They send load to the app, so a person must allow it first: `node packages/mcp-server/dist/cli.js approve --repo <project folder> --endpoint "*" --hours 2`.
 
 | Tool | What it does |
 |---|---|
+| `sustain` | "Can this page handle 10,000 users?" Builds and starts the app, warms it up, sends that traffic twice and answers CAN, CANNOT or NOT KNOWN, with the likely cause. GET pages only. |
 | `diagnose` | Loads the pages in `devbuddy.yml` and reports p95 per level. On Node, and on Python 3.12+ with Flask, Starlette or FastAPI, it then repeats a few requests with timing on and names the slow function and line. For other stacks it reads the code and says the cause was not measured. |
 | `prove_fix` | Needs only the project, the endpoint and the branch with the fix, all committed. "Before" is the open commit; when the fix branch itself is open, it is the commit where that branch left `main`. It starts both versions in separate copies, compares load results, answers and tests, and code gives the verdict: `PROVEN`, `IMPROVED`, `NO REAL CHANGE`, `WORSE` or `BROKE SOMETHING`. |
 | `job_status` | Waits for a run and returns the result. |

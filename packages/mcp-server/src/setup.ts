@@ -19,7 +19,7 @@ const CLAUDE_MD_BLOCK = `${START}
 - Before reading or searching code, call \`compile_context\` with the task, and \`exclude\` symbols this chat already shows. One more symbol: \`expand_symbols\`. A file's shape: \`file_outline\`. Where it is: \`find_symbol\`. Who uses it: \`find_references\`.
 - A packet is a start, not a limit: read any file it leaves out, and a function in full before you change it.
 - Change a whole function with \`edit_symbol\`, rename with \`rename_symbol\`.
-- Slow app: \`diagnose\`, fix on a branch, commit, \`prove_fix\`.
+- Slow app: \`diagnose\`, fix on a branch, commit, \`prove_fix\`. "Can it handle N users?": \`sustain\`, and repeat its answer as it is.
 - Follow the CTXbuddy hint on subagents; for a later or failed step call \`route_step\`. Never give code to write to a weaker model or lower effort than this chat has.
 ${END}`;
 

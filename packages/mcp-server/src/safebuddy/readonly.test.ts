@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 import { execFileSync } from "node:child_process";
-import { hideKeys, keysIn, placesOf } from "./code/keys.js";
+import { hideKeys, keysBeforeCommit, keysIn, placesOf } from "./code/keys.js";
 import { compareVersions, fixedAfter, keyOf, libraryFindings, type LookUp } from "./code/libraries.js";
 import { compareCode, lookAtCode } from "./code/look.js";
 import { withReport } from "./history.js";
@@ -122,6 +122,35 @@ test("a library is not fixed because its version is no longer written down", asy
     const gone = () => (put("package-lock.json", '{"lockfileVersion":3,"packages":{}}'), put("package.json", "{}"), put("app.js", ""));
     assert.deepEqual(await after(gone), [`SAFE ${page}`], "no longer used at all");
     assert.deepEqual(await after(() => (gone(), put("api/package-lock.json", lock("1.0.0")))), ["HOLE PROVEN old (api/package-lock.json)", `SAFE ${page}`], "moved to another list");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
+});
+
+test("a key in a change that is not committed yet is reported, without the key", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "safebuddy-before-"));
+  const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd: dir, stdio: "pipe" });
+  const put = (file: string, text: string) => fs.writeFileSync(path.join(dir, file), text);
+  // Made up here, so that no key stands in this file.
+  const key = (n: number) => `AKIA${"QRSTUVWX".slice(n)}${"QRSTUVWX".slice(0, n)}ABCDEFGH`.slice(0, 20).replace("ABCDEF", "ZYWVUT");
+  try {
+    git("init", "-q", "-b", "main");
+    put(".gitignore", ".env\n");
+    put("old.js", `const a = "${key(1)}";\n`);
+    put("mail.js", "const a = 1;\n");
+    git("add", "-A");
+    git("commit", "-qm", "first");
+    assert.deepEqual(await keysBeforeCommit(dir), [], "nothing was changed");
+    put(".env", `AWS_KEY=${key(2)}\n`);
+    put("old.js", `const a = "${key(1)}";\nconst b = 2;\n`);
+    assert.deepEqual(await keysBeforeCommit(dir), [], "an ignored file stays here, and the old key is in the commit already");
+    put("mail.js", `const a = 1;\nconst b = "${key(3)}";\n`);
+    put("new.env.js", `export const k = "${key(4)}";\n`);
+    put("staged.js", `export const k = "${key(5)}";\n`);
+    git("add", "staged.js");
+    const found = await keysBeforeCommit(dir);
+    assert.deepEqual(found.map((f) => `${f.result} ${f.severity} ${f.file}:${f.line}`).sort(), ["POSSIBLE high mail.js:2", "POSSIBLE high new.env.js:1", "POSSIBLE high staged.js:1"]);
+    assert.ok(!/AKIA/.test(JSON.stringify(found)), "a report never holds a key");
   } finally {
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }

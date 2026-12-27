@@ -7,6 +7,7 @@ import { uncommitted } from "../perfTools.js";
 import { copyAt } from "../proofBase.js";
 import { checkSecurityApproval } from "./approval.js";
 import { runCheck, runCodeCheck } from "./check.js";
+import { keysBeforeCommit } from "./code/keys.js";
 import { mayAskPublicList, readSafeConfig, type SafeConfig } from "./config.js";
 import { MAX_TRIES, readHistory, withReport, withTry, writeHistory } from "./history.js";
 import { fixPacket, needsPages } from "./packet.js";
@@ -31,11 +32,12 @@ function ready(repoPath: string): SafeConfig {
 }
 
 const notTested = (repoPath: string): string[] =>
-  uncommitted(repoPath) ? ["The folder has changes that are not committed; they were not tested."] : [];
+  uncommitted(repoPath) ? ["The folder has changes that are not committed; they were only searched for keys."] : [];
 
 /** The check as the CLI and the tool run it: report saved, history kept. `code`: only the part that starts nothing. */
 export async function checkAndSave(o: { repoPath: string; compiler: ContextCompiler; say: (line: string) => void; ref?: string; part?: "all" | "code" }) {
   const report = o.part === "code" ? await runCodeCheck({ ...o, askPublicList: mayAskPublicList(o.repoPath) }) : await runCheck({ ...o, cfg: ready(o.repoPath) });
+  if (!o.ref) report.findings.push(...(await keysBeforeCommit(o.repoPath)));
   report.notes.push(...notTested(o.repoPath));
   const file = saveReport(o.repoPath, report);
   // Only the version people work on has a history; a look at another branch is not "closed" or "came back".

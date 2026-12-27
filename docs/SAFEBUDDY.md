@@ -21,7 +21,7 @@ These read and attack nothing:
 
 | Check | What it looks at | ASVS 5.0 |
 |---|---|---|
-| Keys | Keys and passwords in the code, in files sent to browsers, in `.env` in Git, and in the Git history. The report names the place and never the key. Keys are never tried out | 13.3.1 |
+| Keys | Keys and passwords in the code, in files sent to browsers, in `.env` in Git, and in the Git history. Also in changes that are **not committed yet**, when a key is still easy to take out. The report names the place and never the key. Keys are never tried out | 13.3.1 |
 | Libraries | The exact versions in the lock files, compared with [osv.dev](https://osv.dev), a public list of known problems | 15.2.1 |
 | Headers | Content-Security-Policy, framing, `nosniff`, HTTPS only, version of the server | 3.4.x, 13.4.6 |
 | Cookies | HttpOnly, SameSite and Secure on cookies that log somebody in | 3.3.4 |
