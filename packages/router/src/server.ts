@@ -5,6 +5,7 @@ import { z } from "zod";
 import { ADMIN_TOKEN_HEADER, callerOf, localControlAllowed, originAllowed, readAccessRules, sharedRepo } from "./access.js";
 import { GitHubRepoValidationError } from "./githubRepo.js";
 import { AdaptiveRouter } from "./proxy.js";
+import { readAudit } from "@ctx-compile/mcp-server/audit";
 import { readRecent, readReport } from "@ctx-compile/mcp-server/report";
 import { readSecurity } from "@ctx-compile/mcp-server/security";
 import { listEvidence } from "./perfEvidence.js";
@@ -469,6 +470,17 @@ export function createRouterServer(
         const days = Math.min(90, Math.max(1, Number(url.searchParams.get("days")) || 7));
         const [report, recent] = await Promise.all([readReport(repoPath, days), readRecent().catch(() => null)]);
         sendJson(res, 200, { ...report, recent });
+        return;
+      }
+
+      if (method === "GET" && pathname === "/api/audit") {
+        if (!localControlAllowed(req)) {
+          sendJson(res, 403, { error: "The audit comes from your own chat history, so only this computer's dashboard can read it." });
+          return;
+        }
+        const repoPath = url.searchParams.get("repoPath")?.trim() || router.getDefaultRepoPath();
+        const days = Math.min(90, Math.max(1, Math.floor(Number(url.searchParams.get("days"))) || 30));
+        sendJson(res, 200, await readAudit(repoPath, days));
         return;
       }
 

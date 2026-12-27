@@ -67,7 +67,7 @@ describe("Who may use the server", () => {
     const routes: [string, string][] = [
       ["POST", "/api/compile"], ["POST", "/api/expand"], ["POST", "/api/compare"], ["GET", "/api/config"], ["POST", "/api/config"],
       ["GET", "/api/workspaces"], ["POST", "/api/workspaces/ws_default/keys"], ["GET", "/api/telemetry"], ["GET", "/api/watch"],
-      ["GET", "/api/perf/evidence"], ["GET", "/api/savings"], ["GET", "/api/security"], ["POST", "/api/devbuddy/start"], ["POST", "/v1/chat/completions"],
+      ["GET", "/api/perf/evidence"], ["GET", "/api/savings"], ["GET", "/api/audit"], ["GET", "/api/security"], ["POST", "/api/devbuddy/start"], ["POST", "/v1/chat/completions"],
     ];
     for (const origin of [EVIL, "null", "http://localhost.evil.example", "https://evil.example/http://localhost"]) {
       for (const [method, url] of routes) {

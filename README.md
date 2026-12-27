@@ -33,7 +33,7 @@ flowchart LR
 
 Reproducible via `npm run benchmark` (`node benchmarks/run.mjs`) across **10 realistic coding tasks** spanning both a 12-file polyglot TypeScript/Python microservice fixture (`benchmarks/fixtures`, 10,046 tokens) and the live `COMPILER_FOR_AI` monorepo (`packages/`, 247,741 tokens). Full breakdown in [benchmarks/REPORT.md](benchmarks/REPORT.md).
 
-Measured next to rtk, ccusage and the same agent without CTXbuddy, including where they do better: [benchmarks/COMPARISON.md](benchmarks/COMPARISON.md). In three real tasks the agent solved the same with 8% fewer tokens, so do not expect the savings of the table below for a whole chat.
+Measured next to rtk, ccusage and the same agent without CTXbuddy, including where they do better: [benchmarks/COMPARISON.md](benchmarks/COMPARISON.md). In three real tasks the agent solved the same with 8% fewer tokens, so do not expect the savings of the table below for a whole chat. In a replay of one person's chats in six projects, [switching off what a project never uses](#where-the-tokens-go-and-what-ctxbuddy-takes-out) would have taken out another 14 to 63% of all tokens sent.
 
 Pricing model: Frontier = **$2.50 / 1M input tokens** (Baselines A & B, and compiled tasks with `complexity >= 0.55`); Fast = **$0.15 / 1M input tokens** (compiled tasks with `complexity < 0.55`).
 
@@ -132,6 +132,22 @@ An MCP server or hook cannot change the model of the chat you are in; the switch
 The test hook changes `npm test` into `ctx-compile run -- npm test`, so Claude Code may ask for permission once more. `run` accepts only plain test, build, lint and type-check commands, `gh pr checks`, and the commands of your own filters that have `wrap`. Allowing `ctx-compile run` in Claude Code's permissions allows all of these.
 
 `node packages/mcp-server/dist/cli.js report --repo <project folder>` shows tokens saved on command output, outputs that could have been shortened but were not, and tokens and cost per day, model and chat, with helper agents apart, from Claude Code's own logs. `--by week`, `--by month` and `--by window` (the 5-hour windows of Claude plans, all projects) group it differently, and `--json` prints the data. Costs use API list prices; put your own in `~/.ctx-compile/prices.json`. What your own filters would have removed counts as well. The dashboard shows the same, and also today, the last hour and the current 5-hour window for all projects.
+
+#### Where the tokens go, and what CTXbuddy takes out
+An agent sends the whole chat again with every request. So text that is there from the start costs the most, and it is easy to miss: the names, instructions and skills of every connected connector and plugin.
+
+```bash
+node packages/mcp-server/dist/cli.js audit <project folder>          # what your own chats spent tokens on, and what CTXbuddy would have taken out
+node packages/mcp-server/dist/cli.js slim <project folder>           # connectors and plugins this project never used; --apply switches them off here only, --undo takes it back
+node packages/mcp-server/dist/cli.js prove <project folder> --commit <a commit with tests> --check "npm test"   # the same task without and with CTXbuddy, by your own Claude
+```
+
+- **`audit`** replays Claude Code's logs of the last 30 days (`--days`), on your computer only. The size of every request is the exact number from the log. How a request splits up is counted with another tokenizer and scaled to the exact size of the chat's first request.
+- **`slim`** names a connector or plugin when no chat of this project used it in that time, or when the same tools are there twice. `--more` adds Claude Code's own tools that were never used, such as the second shell on Windows. It writes only to the project's `.claude/settings.local.json` and needs `--apply`. After your next chat, run it again: it then shows the measured size before and after.
+- **`prove`** copies the project to the temp folder several times, gives each copy the same task, and lets your check decide what is right. With `--commit`, Claude starts from the version before that commit and never sees its tests. Code works out the verdict: SAVES TOKENS, NO CLEAR DIFFERENCE, COSTS MORE, WORSE RESULT or NOT PROVEN. It uses your own Claude plan or credit, so it starts only with `--yes`.
+- While you work, a hook leaves out lines that a chat already shows, for example of a file printed twice, and says where they are. Results of tests are never left out this way, a helper agent has a memory of its own, `/compact` clears it, and when Claude makes the same call again it gets everything. Only hashes of the lines are stored.
+
+Measured results, with their limits: [benchmarks/COMPARISON.md](benchmarks/COMPARISON.md).
 
 #### How the code is chosen
 Every function, method, class and page gets four scores from 0 to 1 (`packages/compiler/src/rank.ts`):

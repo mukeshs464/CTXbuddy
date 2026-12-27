@@ -13,6 +13,10 @@
       "types": "./dist/report.d.ts",
       "default": "./dist/report.js"
     },
+    "./audit": {
+      "types": "./dist/auditRun.d.ts",
+      "default": "./dist/auditRun.js"
+    },
     "./security": {
       "types": "./dist/safebuddy/saved.d.ts",
       "default": "./dist/safebuddy/saved.js"

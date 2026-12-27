@@ -16,12 +16,11 @@ const AGENT_MARK = "<!-- written by ctx-compile setup -->";
 /** Loaded into every request, so it stays short. */
 const CLAUDE_MD_BLOCK = `${START}
 ## Token rules (CTXbuddy)
-- Before reading or searching code, call \`compile_context\` with the task. Need one more symbol: \`expand_symbols\`. Need a file's shape: \`file_outline\`. Where it is: \`find_symbol\`. Who uses it: \`find_references\`. In an empty project there is nothing to compile, so just write.
-- When you compile again, pass symbols already shown in this chat in \`exclude\`.
-- Change a whole function or class with \`edit_symbol\` instead of quoting the old code; rename with \`rename_symbol\`.
-- Speed work: \`diagnose\` names the slow function, then fix it on a branch, commit, and \`prove_fix\` with the endpoint and the branch.
-- A packet is a start, not a limit: read any file it leaves out, and read a function in full before you change it.
-- Give each step to the subagent named in the CTXbuddy hint; without one, or if this chat already runs that model, stay here. For a later step, or when a step fails, call \`route_step\` (with the number of \`failures\`) and use the subagent it returns. Never give code to write to a weaker model or a lower effort than this chat has: write it here instead.
+- Before reading or searching code, call \`compile_context\` with the task, and \`exclude\` symbols this chat already shows. One more symbol: \`expand_symbols\`. A file's shape: \`file_outline\`. Where it is: \`find_symbol\`. Who uses it: \`find_references\`.
+- A packet is a start, not a limit: read any file it leaves out, and a function in full before you change it.
+- Change a whole function with \`edit_symbol\`, rename with \`rename_symbol\`.
+- Slow app: \`diagnose\`, fix on a branch, commit, \`prove_fix\`.
+- Follow the CTXbuddy hint on subagents; for a later or failed step call \`route_step\`. Never give code to write to a weaker model or lower effort than this chat has.
 ${END}`;
 
 const READ_TOOLS = [
@@ -53,22 +52,22 @@ const BUILD =
 const AGENT_TEXTS: Record<string, AgentText> = {
   "ctx-scout": {
     description:
-      "Finds code and facts in many files, on a small model. For read steps; the chat writes the answer itself.",
+      "Finds code and facts in many files, on a small model.",
     tools: READ_TOOLS,
     body: "Call compile_context first. Answer with file:line references and short facts. Do not paste whole functions back.",
   },
   "ctx-builder": {
-    description: "Writes code on this chat's model, with a fresh context. For ordinary write steps.",
+    description: "Writes code on this chat's model, with a fresh context.",
     body: BUILD,
   },
   "ctx-builder-high": {
     description:
-      "Same model as ctx-builder with more effort. For finding causes, wide edits, and after ctx-builder failed.",
+      "ctx-builder with more effort: causes, wide edits, or after it failed.",
     body: BUILD,
   },
   "ctx-expert": {
     description:
-      "Plans and hard changes, on a strong model. For plan steps, and after ctx-builder-high failed.",
+      "Plans and hard changes, on a strong model.",
     body: `If asked for a plan, call compile_context, then return numbered steps (files, symbols, change, check) and write no code. Otherwise: ${BUILD}`,
   },
 };
@@ -88,7 +87,7 @@ const SAFEBUDDY = {
   model: "inherit",
   effort: null,
   description:
-    "Finds and fixes security holes in this project's own app, with proof. Use when the user asks for a security check, for SafeBuddy, or whether the app is safe to ship.",
+    "Finds and fixes security holes in this project's app, with proof. For a security check, or when asked for SafeBuddy.",
   tools: undefined,
   body: `0. The user has only a website address: call security_check_site, report it, and stop; attacks never run on a website. No app to start, or no test database: security_check with part "code" looks for leaked keys and old libraries, and needs no approval.
 1. No safebuddy.yml? Write one: \`app: devbuddy.yml\`; \`database:\` with \`file:\` (SQLite), \`inMemory: true\`, or \`variable:\` and a localhost \`url:\` with "test" in its name; \`setup:\` (a command that fills the test database); \`users:\` a, b and admin, made by that setup, never real people; \`login:\` with \`request\` and \`body\`, like { email: "{email}", password: "{password}" }; \`make:\` requests that give each user something, with "{marker}" in a text. Show it to the user and ask them to commit it.
@@ -197,7 +196,8 @@ function mergeHooks(settings: Record<string, unknown>, hookPath: string): Record
   };
   add("UserPromptSubmit");
   add("PreToolUse", "Bash|PowerShell");
-  add("PostToolUse", "Bash|PowerShell");
+  add("PostToolUse", "Bash|PowerShell|Read|Grep|Glob|mcp__.*");
+  add("SessionStart", "compact|clear");
   return { ...settings, hooks };
 }
 
