@@ -37,7 +37,16 @@ What CTXbuddy would have taken out of the same chats, had Claude made the same s
 
 A program on this computer stood in for the API and saved the requests that Claude Code 2.1.358 sent.
 
-**Start-up text.** With stand-ins for the connectors, plugins and skills of project A (same names, tool names and texts), the first request had 45,231 tokens before `slim`, 14,646 after it (68% less), and 9,803 after `slim --more`. `slim` had predicted 31,989 fewer; it was 30,585. The Claude desktop app adds about 40,000 tokens of its own that were not part of this test. Whether the app's own connectors obey the settings in the same way has not been measured yet: `slim`, run again after the next chat, shows it.
+**Start-up text.** With stand-ins for the connectors, plugins and skills of project A (same names, tool names and texts), the first request had 45,231 tokens before `slim`, 14,646 after it (68% less), and 9,803 after `slim --more`. `slim` had predicted 31,989 fewer; it was 30,585. The Claude desktop app adds about 40,000 tokens of its own that were not part of this test.
+
+**Connectors that an app adds itself.** The desktop app adds its connectors through Claude Code's programming interface and not through a file. `node benchmarks/connectors.mjs` does the same, with two made-up connectors of 40 tools each, one of them switched off with `slim`:
+
+| The app passes the connector on as | Tool names of the unused one | Its instructions | Tool names of the used one |
+|---|---|---|---|
+| a program of its own | 40 before, 0 after | stay | 40 before, 40 after |
+| a web address | 40 before, 0 after | gone | 40 before, 40 after |
+
+So the tool names go in both cases. In the first case the connector's instructions stay; in the six projects above they are 14 to 23% of what `slim` would take out, so 77 to 86% of its saving would remain. We do not know which way the desktop app uses, and have not yet seen a real chat of it after `slim`: run `slim` again after your next chat, and it shows the measured size.
 
 **A whole task.** `node benchmarks/requests.mjs` gives Claude Code the same 15 steps in this repository each time, without any connector:
 
@@ -47,7 +56,7 @@ A program on this computer stood in for the API and saved the requests that Clau
 | Results of the 15 steps | 14,140 | 12,606 (−10.8%) | 12,608 (−10.8%) | 14,063 (−0.5%) |
 | All 16 requests | 395,508 | 387,635 (−2.0%) | **333,317 (−15.7%)** | 395,141 (−0.1%) |
 
-- Three runs gave the same shares to a tenth of a percent.
+- Four runs gave the same shares to a tenth of a percent. `--keep <folder>` saves what was sent, to look at it yourself.
 - **CTXbuddy itself adds about 540 tokens to every request**: its rules, helper agents and tool names. In a very small task it costs more than it saves. `prove` said so in our own test: COSTS MORE, 4%, for a one-line fix.
 - We chose the steps: mostly reading code, with one test run. rtk is made for noisy commands, and the table below has a list of those. The steps are the same for all, so this does not show what a compiled packet changes in Claude's choice of steps; the A/B test further down does.
 

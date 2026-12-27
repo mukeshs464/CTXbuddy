@@ -2,7 +2,8 @@
 /**
  * What Claude Code really sends, with and without CTXbuddy, for the same steps.
  *
- *   node benchmarks/requests.mjs [--claude <claude executable>] [--rtk <rtk executable>] [--out file.json]
+ *   node benchmarks/requests.mjs [--claude <claude executable>] [--rtk <rtk executable>] [--out file.json] [--keep <folder>]
+ * `--keep` saves the first and the last request of each run, to look at what was sent.
  *
  * Runs the real Claude Code against a stand-in for the API on this computer, which saves every
  * request and answers with the next step from requests-steps.json. So the steps are the same each
@@ -108,6 +109,10 @@ async function run(name, prepare, onPath) {
   });
   server.close();
   if (seen.length !== steps.length + 1) throw new Error(`${name}: ${seen.length} requests instead of ${steps.length + 1}\n${out.slice(0, 800)}`);
+  if (arg("keep")) {
+    fs.mkdirSync(arg("keep"), { recursive: true });
+    for (const [what, r] of [["first", seen[0]], ["last", seen.at(-1)]]) fs.writeFileSync(path.join(arg("keep"), `${name}-${what}.json`), JSON.stringify({ system: r.system, tools: r.tools, messages: r.messages }, null, 1));
+  }
   const sizes = seen.map((r) => countTokens(JSON.stringify([r.system, r.tools, r.messages])));
   const last = seen.at(-1).messages.flatMap((m) => (Array.isArray(m.content) ? m.content : [])).filter((b) => b.type === "tool_result");
   const text = (b) => (typeof b.content === "string" ? b.content : (b.content ?? []).map((c) => c.text ?? "").join("\n"));
