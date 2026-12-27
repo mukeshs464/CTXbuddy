@@ -72,6 +72,8 @@ export function resets(l: Limit, now: number): string {
 
 /** A small chat is sent again for little. */
 const LARGE_CHAT = 50_000
+/** From here on, `/compact` before a break costs less than sending the whole chat again after it (Opus list prices). */
+export const WORTH_COMPACT = 250_000
 /** Before that there is nothing to hurry about. */
 const SOON = 15 * MINUTE
 

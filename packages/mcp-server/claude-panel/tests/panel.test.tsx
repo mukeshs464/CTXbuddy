@@ -245,6 +245,12 @@ test('the card follows the chat, and its details unfold in it', async ($, on) =>
   expect(await texts(late)).not.toContain('in memory')
   await clock.advance(50 * 60_000)
   expect(await texts(late)).toContain('"10m"')
+  // Below 250k tokens, /compact costs more than it brings.
+  expect(await texts(late)).not.toContain('/compact first')
+  Object.assign(kept, { recacheTokens: 300_000 })
+  await $.session.measure({ context: usage.context, rateLimits: [], changed: ['promptCache'] })
+  expect(await texts(late)).toContain('/compact first')
+  Object.assign(kept, { recacheTokens: 240_000 })
   Object.assign(kept, { isWarm: false })
   Reflect.deleteProperty(kept, 'expiresAt')
   await clock.advance(30 * 60_000)

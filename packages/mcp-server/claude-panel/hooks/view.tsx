@@ -1,7 +1,7 @@
 import type { ElementTable, RenderElement, RenderSurface } from 'claude-code'
 
 import type { Limit, Opened, Packet, Totals } from '../types'
-import { FIVE_HOURS, WEEK, isMemoryNews, memory, pace, resets, share, tokens } from './numbers'
+import { FIVE_HOURS, WEEK, WORTH_COMPACT, isMemoryNews, memory, pace, resets, share, tokens } from './numbers'
 import { percentSaved, short } from './packet'
 
 export type Look = {
@@ -189,7 +189,10 @@ export function memoryTile(look: Look, t: Totals): RenderElement | false {
   const { Box, Text } = look.ui
   const details = m.isOver
     ? card(look, 'This chat was idle too long', [['Next message sends again', m.again]], ['Something new? A new chat is cheaper.', 'The same topic? Go on: it costs this only once.'])
-    : card(look, 'Claude still has this chat in memory', [['For', m.left], ['Sent again after that', m.again]], ['A message before then costs much less.'])
+    : card(look, 'Claude still has this chat in memory', [['For', m.left], ['Sent again after that', m.again]], [
+        'A message before then costs much less.',
+        ...(t.sentAgain >= WORTH_COMPACT ? ['Going away for longer? /compact first, and the next message sends much less.'] : []),
+      ])
   return tile(
     look,
     'memory',

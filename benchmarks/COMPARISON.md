@@ -31,7 +31,15 @@ What CTXbuddy would have taken out of the same chats, had Claude made the same s
 - The size of each request is exact, from Claude Code's log. How it splits up is counted with cl100k_base and scaled to the exact size of each chat's first request. That factor was 1.23 to 1.30 in all six projects.
 - This is a replay: it assumes that Claude would have made the same steps. In money the share is smaller, because repeated text is cheaper: 8 to 51% at API list prices.
 - **Shortening output and leaving out repeats bring little in real chats: under 1%.** Percentages for single commands, like the ones below, say nothing about a whole chat.
-- **Breaks cost too.** Claude keeps a chat in its memory for an hour after each message in these chats. After 32 of the 35 breaks longer than that in chats above 50,000 tokens, the next message sent the chat again at the full price: 7.4 million tokens. The line above the message box now shows this before it happens, and how much the next message would send. We have not measured what that saves: it depends on what the person does.
+- **Breaks cost too.** Claude keeps a chat in its memory for an hour after each message in these chats. After 32 of the 35 breaks longer than that in chats above 50,000 tokens, the next message sent the chat again at the full price: 7.4 million tokens. `audit` puts such messages, two changes of model included, at about 12% of what all six projects cost at API list prices, far more than all noise in output. The line above the message box now shows this before it happens, and how much the next message would send. We have not measured what that saves: it depends on what the person does.
+- **Tried and left out: shortening long chats earlier.** Claude Code shortened these chats at about 370,000 tokens, to about 155,000. A replay of projects E and F with an earlier limit (same steps, Opus list prices) sends fewer tokens, but fewer tokens are not always less money, and Claude would forget details far more often:
+
+  | Shorten at | Tokens | Money | Times in project F (38 with today's limit) |
+  |---|---:|---:|---:|
+  | 300,000 | −13% | −2% | 58 |
+  | 250,000 | −21% | +2% | 93 |
+  | 200,000 | −27% | +29% | 212 |
+
 - One person's chats are not everyone's. Someone without connectors saves far less with `slim`. Run `audit` on your own.
 
 ### Checked with the real Claude Code
