@@ -174,6 +174,7 @@ Each piece says why it is there (`named in the request`, `called by findOrders`,
 
 - **Tokens of this chat:** used, saved by CTX, and left until the chat's window is full.
 - **Claude's limits:** how much of your plan's 5-hour and weekly limit is used, as in Claude's own usage box. In a terminal or VS Code these are the numbers from the chat's last answer.
+- **Claude's memory of this chat:** after about an hour without a message (five minutes with some accounts), the next message sends the whole chat again at the full price. For a chat above 50k tokens the line shows the last 15 minutes, and after them how much the next message sends again. For a new topic, a new chat is then cheaper.
 - **Details:** in the desktop app, point at a number. The *Details* button or `/ctx` unfolds the line: reset times and whether the limits last at this pace, the cost of the chat (an estimate at API prices), each piece of the last packet with the reason for it, and the files Claude opened afterwards and whether CTX had sent them.
 
 It updates after every answer, every minute, and during long answers. The limits need a Claude subscription. "Saved" compares with sending the same files whole and the command output in full. The panel only reads; it changes nothing that Claude sees.

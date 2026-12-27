@@ -31,6 +31,7 @@ What CTXbuddy would have taken out of the same chats, had Claude made the same s
 - The size of each request is exact, from Claude Code's log. How it splits up is counted with cl100k_base and scaled to the exact size of each chat's first request. That factor was 1.23 to 1.30 in all six projects.
 - This is a replay: it assumes that Claude would have made the same steps. In money the share is smaller, because repeated text is cheaper: 8 to 51% at API list prices.
 - **Shortening output and leaving out repeats bring little in real chats: under 1%.** Percentages for single commands, like the ones below, say nothing about a whole chat.
+- **Breaks cost too.** Claude keeps a chat in its memory for an hour after each message in these chats. After 32 of the 35 breaks longer than that in chats above 50,000 tokens, the next message sent the chat again at the full price: 7.4 million tokens. The line above the message box now shows this before it happens, and how much the next message would send. We have not measured what that saves: it depends on what the person does.
 - One person's chats are not everyone's. Someone without connectors saves far less with `slim`. Run `audit` on your own.
 
 ### Checked with the real Claude Code
@@ -56,7 +57,7 @@ So the tool names go in both cases. In the first case the connector's instructio
 | Results of the 15 steps | 14,140 | 12,606 (−10.8%) | 12,608 (−10.8%) | 14,063 (−0.5%) |
 | All 16 requests | 395,508 | 387,635 (−2.0%) | **333,317 (−15.7%)** | 395,141 (−0.1%) |
 
-- Four runs gave the same shares to a tenth of a percent. `--keep <folder>` saves what was sent, to look at it yourself.
+- Repeated runs gave the same shares within 0.2 percentage points. `--keep <folder>` saves what was sent, to look at it yourself.
 - **CTXbuddy itself adds about 540 tokens to every request**: its rules, helper agents and tool names. In a very small task it costs more than it saves. `prove` said so in our own test: COSTS MORE, 4%, for a one-line fix.
 - We chose the steps: mostly reading code, with one test run. rtk is made for noisy commands, and the table below has a list of those. The steps are the same for all, so this does not show what a compiled packet changes in Claude's choice of steps; the A/B test further down does.
 
