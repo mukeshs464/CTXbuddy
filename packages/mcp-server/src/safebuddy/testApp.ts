@@ -5,6 +5,8 @@ import { appEnv, installCommand, localScript } from "../appRun.js";
 import { traceable } from "../traceRun.js";
 import { runCommand, startSession } from "./appSession.js";
 import type { SafeConfig } from "./config.js";
+import { hideValues } from "./hide.js";
+import { secretsOf } from "./shown.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const NODE_GUARD = pathToFileURL(path.join(HERE, "netGuard.js")).href;
@@ -81,10 +83,15 @@ export class TestApp {
     this.output = (this.output + text).slice(-500_000);
   };
 
+  /** What the app prints goes into reports and comments. */
+  private hide(text: string): string {
+    return hideValues(text, secretsOf(this.cfg).map(([, v]) => v));
+  }
+
   tail(lines = 12): string {
     // The language's own lines would push out the one that says what is wrong; the copy's folder tells nobody anything.
     const all = this.output.trim().replaceAll(this.dir + path.sep, "").split(/\r?\n/);
-    return all.filter((l) => !/^\s+at .*(?:node:|node_modules)/.test(l)).slice(-lines).join("\n");
+    return this.hide(all.filter((l) => !/^\s+at .*(?:node:|node_modules)/.test(l)).slice(-lines).join("\n"));
   }
 
   private baseEnv(): NodeJS.ProcessEnv {
@@ -195,6 +202,6 @@ export class TestApp {
     this.say(`Running the project's tests: ${command}`);
     let out = "";
     const code = await runCommand(localScript(command, this.dir), this.dir, this.env(), (t) => (out = (out + t).slice(-20_000)));
-    return { passed: code === 0, tail: out.trim().split(/\r?\n/).slice(-15).join("\n") };
+    return { passed: code === 0, tail: this.hide(out.trim().split(/\r?\n/).slice(-15).join("\n")) };
   }
 }

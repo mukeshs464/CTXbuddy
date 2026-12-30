@@ -3,9 +3,10 @@ import fs from "node:fs";
 import type { Row } from "./access.js";
 import { inBoth, textsOf, worked } from "./answers.js";
 import { fillForm } from "./forms.js";
-import { logIn, Visitor, type Answer } from "./client.js";
+import { logIn, Visitor, type Answer, type Heard } from "./client.js";
 import type { SafeConfig, UserName } from "./config.js";
 import { atOnce } from "./pool.js";
+import { Shown } from "./shown.js";
 import { paramsOf } from "./surface.js";
 import type { TestApp } from "./testApp.js";
 
@@ -66,12 +67,18 @@ export class World {
   /** `role: { user: "customer", admin: "admin" }`, as the app's own pages show it. */
   roleFields: Array<{ path: string; field: string; user: unknown; admin: unknown }> = [];
 
+  /** What the answers give away, collected from all requests. */
+  readonly shown: Shown;
+  readonly heard: Heard = (asked) => this.shown.look(asked);
+
   constructor(
     readonly cfg: SafeConfig,
     readonly app: TestApp,
     readonly rows: Row[],
     readonly notes: string[] = []
-  ) {}
+  ) {
+    this.shown = new Shown(cfg, rows, app.dir);
+  }
 
   marker(who: "a" | "b" | "x" = "x"): string {
     return `sb${who}${randomBytes(6).toString("base64url").toLowerCase().replace(/[^0-9a-z]/g, "0").padEnd(8, "0").slice(0, 8)}`;
@@ -95,14 +102,14 @@ export class World {
     this.used.clear();
     this.made = [];
     const { login, users } = this.cfg;
-    const nobody = new Visitor("nobody", this.app.port);
+    const nobody = new Visitor("nobody", this.app.port, this.heard);
     this.visitors.nobody = nobody;
     // For the form token: without it the protection against other sites answers before the login check does.
     if (login?.page) await nobody.send("GET", login.page);
     // One after another: a login writes to the database, and SQLite takes one writer at a time.
     for (const who of ["a", "b", "admin"] as const) {
       const user = users[who];
-      this.visitors[who] = user && login ? await logIn(who, this.app.port, login, user) : undefined;
+      this.visitors[who] = user && login ? await logIn(who, this.app.port, login, user, this.heard) : undefined;
     }
     const before = this.app.databaseStamp();
     let wrote = false;

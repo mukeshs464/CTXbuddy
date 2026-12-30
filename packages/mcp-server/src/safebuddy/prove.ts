@@ -8,13 +8,16 @@ import type { SecurityFinding, SecurityReport } from "@ctx-compile/contract";
 import { proofBase } from "../proofBase.js";
 import { toAccessRow, type Row } from "./access.js";
 import { steady, worked } from "./answers.js";
-import { attackAll, commitOf, newRunId, NOT_COVERED, withApp } from "./check.js";
+import { askMore, attackAll, clean, commitOf, newRunId, NOT_COVERED, withApp } from "./check.js";
 import { normalOrder } from "./checks/money.js";
 import { lostMessages } from "./checks/webhooks.js";
 import { compareCode, isCodeCause } from "./code/look.js";
+import type { Answer } from "./client.js";
 import type { SafeConfig } from "./config.js";
+import { disguises } from "./data/kinds.js";
 import { compareStored, dataFindings, isDataCause, type DataLook } from "./data/stored.js";
 import { brokenPages, isSettingsCause, settingsFindings } from "./site/app.js";
+import { isShownCause, withoutFields, type Known } from "./shown.js";
 import { paramsOf, SAFE_METHODS } from "./surface.js";
 import { DoesNotRun } from "./testApp.js";
 import { decideFix } from "./verdict.js";
@@ -28,6 +31,8 @@ export interface Use {
   text: string;
   /** What was opened. The other version is asked for the same, even when its lists happen to show other items. */
   address?: string;
+  /** For fixes that change what an answer holds. */
+  answer?: Answer;
 }
 
 type Uses = Map<string, Use>;
@@ -55,7 +60,7 @@ async function reading(world: World, old?: Uses): Promise<Uses> {
         address = chosen;
       }
       const answer = await world.get(who).send("GET", address);
-      out.set(`${who} ${page.id}`, { ok: worked(answer), status: answer.status, text: steady(answer), address });
+      out.set(`${who} ${page.id}`, { ok: worked(answer), status: answer.status, text: steady(answer), address, answer });
     }
   };
   const simple = (r: Row) => paramsOf(r.page.path).length === 0;
@@ -69,7 +74,7 @@ async function reading(world: World, old?: Uses): Promise<Uses> {
   for (const [key, use] of out) {
     if (use.status < 500 || !use.address) continue;
     const answer = await world.get(key.split(" ")[0] as Who).send("GET", use.address);
-    out.set(key, { ...use, ok: worked(answer), status: answer.status, text: steady(answer) });
+    out.set(key, { ...use, ok: worked(answer), status: answer.status, text: steady(answer), answer });
   }
   return out;
 }
@@ -144,12 +149,23 @@ export async function proveFix(o: {
 
   const ids = new Set(holes.map((h) => `${h.check} ${h.page}`));
   const isHole = (check: { id: string }, row: Row) => ids.has(`${check.id} ${row.page.id}`);
-  const [ofCode, ofSettings, ofData] = [isCodeCause(o.cause), isSettingsCause(o.cause), isDataCause(o.cause)];
-  type Side = { stored: DataLook | null; findings: SecurityFinding[]; unshown: Map<string, string>; read: Uses; again: Uses; write: Uses; tests: { passed: boolean; tail: string } | null; rows: Row[]; sharesData: boolean };
+  const [ofCode, ofSettings, ofData, ofShown] = [isCodeCause(o.cause), isSettingsCause(o.cause), isDataCause(o.cause), isShownCause(o.cause)];
+  const holePages = new Set(holes.map((h) => h.page));
+  type Side = { stored: DataLook | null; findings: SecurityFinding[]; unshown: Map<string, string>; read: Uses; again: Uses; write: Uses; tests: { passed: boolean; tail: string } | null; rows: Row[]; sharesData: boolean; fields: Map<string, Set<string>>; values: Known[]; shown: SecurityFinding[] };
 
   // Both versions get the same test data: filled twice, times and random keys would differ without any fix.
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), "safebuddy-data-"));
   const data = path.join(temp, "filled.db");
+
+  /** Every request to the pages of the holes once more, then what all answers of this version gave away. */
+  const shownFindings = async (world: World, old?: Side): Promise<SecurityFinding[]> => {
+    await attackAll(world, (l) => o.say(`Proof: ${l}`), (_, row) => holePages.has(row.page.id));
+    await askMore(world);
+    const had = new Set(old?.shown.filter((f) => f.result === "HOLE PROVEN").map((f) => f.id));
+    const kind = o.cause.split(":")[0];
+    // The same thing on a page that did not show it before was only moved there.
+    return world.shown.findings().filter((f) => f.cause === o.cause || (old && f.check === kind && f.result === "HOLE PROVEN" && !had.has(f.id)));
+  };
 
   const side = (commit: string, name: string, old?: Side): Promise<Side> => {
     o.say(`Proof: ${name} (${commit.slice(0, 7)})`);
@@ -158,6 +174,7 @@ export async function proveFix(o: {
       if (!old && fs.existsSync(world.app.filled)) fs.copyFileSync(world.app.filled, data);
       // The fix must not decide who may use a page: that stays as it was before it.
       for (const r of world.rows) Object.assign(r, (({ level, sure, why }) => ({ level, sure, why }))(old?.rows.find((l) => l.page.id === r.page.id) ?? r));
+      if (old && ofShown) world.shown.known.push(...old.values.flatMap(([what, v]) => disguises(v).map((d): Known => [what, d])));
       const read = await reading(world, old?.read);
       const unshown = await brokenPages(world);
       const write = await writing(world, old?.write);
@@ -165,9 +182,9 @@ export async function proveFix(o: {
       const stored = ofData ? await dataFindings(world, old?.stored?.values.get(o.cause.slice(o.cause.indexOf(":") + 1))) : null;
       const again = old ? read : await reading(world, read);
       if (!ofCode && !ofData) await world.reset();
-      const findings = ofCode ? [] : stored ? (old?.stored ? compareStored(o.cause, old.stored, stored) : stored.findings.filter((f) => f.cause === o.cause)) : ofSettings ? await settingsFindings(world, o.cause) : await attackAll(world, (l) => o.say(`Proof: ${l}`), isHole);
+      const findings = ofCode ? [] : stored ? (old?.stored ? compareStored(o.cause, old.stored, stored) : stored.findings.filter((f) => f.cause === o.cause)) : ofSettings ? await settingsFindings(world, o.cause) : ofShown ? await shownFindings(world, old) : await attackAll(world, (l) => o.say(`Proof: ${l}`), isHole);
       await world.app.close();
-      return { stored, findings, unshown, read, again, write, tests: await world.app.test(), rows: world.rows, sharesData: world.app.sharesData };
+      return { stored, findings, unshown, read, again, write, tests: await world.app.test(), rows: world.rows, sharesData: world.app.sharesData, fields: world.shown.fields(), values: world.shown.values(), shown: ofShown ? world.shown.findings() : [] };
     });
   };
 
@@ -193,6 +210,12 @@ export async function proveFix(o: {
     }
   })();
   const code = await ofBoth;
+  if (ofShown) {
+    // The fix has to change these fields, so everything around them is compared.
+    for (const uses of [before.read, after.read, ...again]) {
+      for (const [key, use] of uses) if (use.answer) use.text = steady(withoutFields(use.answer, before.fields.get(key.slice(key.indexOf(" ") + 1))));
+    }
+  }
   if (ofSettings) {
     // A cookie or setting that is gone was replaced, when everything that is there now is right.
     const right = after.findings.length > 0 && after.findings.every((f) => f.result !== "HOLE PROVEN" && f.result !== "NOT CHECKED");
@@ -214,7 +237,7 @@ export async function proveFix(o: {
   const word = (t: Side["tests"]) => (t === null ? "none" : t.passed ? "pass" : "fail");
   const touched = changedFiles(o.repoPath, old, fix).filter((f) => /(?:^|\/)(?:tests?|__tests__|spec)\/|\.(?:test|spec)\.|(?:^|\/)test_\w+\.py$|(?:safebuddy|devbuddy)\.yml$/.test(f));
   const now = new Date();
-  return {
+  return clean(o.cfg, {
     schemaVersion: "1",
     kind: "proof",
     runId: newRunId("proof", now),
@@ -231,5 +254,5 @@ export async function proveFix(o: {
       ...(after.tests && !after.tests.passed ? [`Last lines of the tests with the fix:\n${after.tests.tail}`] : []),
     ],
     proof: { ref: o.ref, cause: o.cause, verdict, reasons, tests: `${word(before.tests)} before, ${doesNotRun === undefined ? word(after.tests) : "not run"} after` },
-  };
+  });
 }

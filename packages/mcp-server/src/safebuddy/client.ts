@@ -22,6 +22,8 @@ export interface Send {
   headers?: Record<string, string>;
 }
 
+export type Heard = (asked: { who: string; method: string; path: string; answer: Answer }) => void;
+
 /** One visitor: nobody, or a test user with their own cookies and token. */
 export class Visitor {
   readonly cookies = new Map<string, string>();
@@ -31,12 +33,14 @@ export class Visitor {
 
   constructor(
     readonly name: string,
-    private readonly port: number
+    private readonly port: number,
+    /** Hears of every answer, whatever it was asked for. */
+    private readonly heard?: Heard
   ) {}
 
   /** The same visitor with other cookies and token, for broken and edited logins. */
   copy(name: string, change: (value: string) => string): Visitor {
-    const v = new Visitor(name, this.port);
+    const v = new Visitor(name, this.port, this.heard);
     for (const [k, value] of this.cookies) v.cookies.set(k, /csrf|xsrf/i.test(k) ? value : change(value));
     if (this.token !== undefined) v.token = change(this.token);
     return v;
@@ -94,7 +98,9 @@ export class Visitor {
                 // not JSON after all; the text is still there
               }
             }
-            resolve({ status: res.statusCode ?? 0, type, text, headers: res.headers, ...(json === undefined ? {} : { json }) });
+            const answer: Answer = { status: res.statusCode ?? 0, type, text, headers: res.headers, ...(json === undefined ? {} : { json }) };
+            this.heard?.({ who: this.name, method, path: pagePath, answer });
+            resolve(answer);
           });
         }
       );
@@ -128,8 +134,8 @@ function field(json: unknown, dotted: string): unknown {
 }
 
 /** Logs a test user in. Throws with the reason, never with the password. */
-export async function logIn(name: string, port: number, login: LoginConfig, user: Record<string, string>): Promise<Visitor> {
-  const v = new Visitor(name, port);
+export async function logIn(name: string, port: number, login: LoginConfig, user: Record<string, string>, heard?: Heard): Promise<Visitor> {
+  const v = new Visitor(name, port, heard);
   const body: Record<string, string> = Object.fromEntries(
     Object.entries(login.body).map(([k, t]) => [
       k,

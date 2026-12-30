@@ -20,6 +20,8 @@ export const CHECK_NAMES: Record<string, { topic: string; hole: string }> = {
   "cross-site-reading": { topic: "Other websites", hole: "Other websites can read private answers" },
   "exposed-files": { topic: "Files", hole: "The app gives out its own files" },
   "secrets-in-logs": { topic: "Logs", hole: "Passwords or logins are written to the log" },
+  "private-in-answers": { topic: "Answers", hole: "The app shows passwords, keys or card data" },
+  "error-details": { topic: "Error messages", hole: "Error messages show how the app works inside" },
   encryption: { topic: "Encryption", hole: "The site is not encrypted" },
 };
 

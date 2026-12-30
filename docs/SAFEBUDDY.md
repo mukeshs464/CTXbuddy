@@ -27,6 +27,8 @@ These read and attack nothing:
 | Cookies | HttpOnly, SameSite and Secure on cookies that log somebody in | 3.3.4 |
 | Other websites | Whether a made-up website may read a visitor's private answers (CORS) | 3.4.2 |
 | Files | Whether the app gives out its own code, settings or database | 13.4.1 |
+| Answers | Whether any answer shows a password or its hash, a key, a one-time code, a secret from `safebuddy.yml`, or a card or ID number. Also inside login tokens, page scripts, and the answers to creating and changing something | 14.2.6 |
+| Error messages | Whether a failed request shows lines of code, folders or database errors. Only the failures that happen anyway are read, plus an address and items that do not exist | 16.5.1 |
 | Logs | Whether a password or session is written to the app's output or its `.log` files | 16.2.5 |
 | Stored data | Whether the test database holds card, bank or ID numbers, passwords or keys that anybody can read, also in base64 or hex | 14.2.4 |
 | Database rights | Whether the app's database user is an administrator | 13.2.2 |
@@ -39,6 +41,8 @@ It works with Node and Python apps. It finds the pages of Express, FastAPI, Flas
 **Libraries.** Only names and versions of public libraries are sent to osv.dev. `libraries: false` in `safebuddy.yml` turns that off. A known problem in a library does not say whether *your* app can be attacked through it. A library that is only used for development is reported as POSSIBLE. SafeBuddy reads the lists of npm, yarn, pnpm, pip, poetry, uv and Pipenv itself. For Java, Go, Rust, Ruby and PHP it needs OSV-Scanner.
 
 **Money.** Only test data on the copy is used, and the app cannot reach a payment provider. An order counts as wrong only when a page of the app shows it that way afterwards; when only the answer to the request says so, the result is POSSIBLE. For a page that makes an order paid by itself, such as `/orders/:id/confirm`, a person has to say whether the app asks the provider. SafeBuddy signs messages like Stripe, GitHub, Shopify, Razorpay and the Standard Webhooks do, or with any header that holds an HMAC-SHA256. It cannot sign for PayPal, which uses certificates.
+
+**Answers.** A password hash, a key or a secret setting in an answer is proven, whoever gets it. A card or ID number is proven when somebody without a login gets it, and a question for a person when a logged-in user does, because it may be their own. The same goes for a list with several people's email addresses. SafeBuddy knows a value by its form, by the name of its field, or because it stands in `safebuddy.yml`. It misses a private value that has none of these, such as a name or a salary, unless the owner check catches it.
 
 **Stored data.** SafeBuddy sees only what `setup` puts into the test database, so let it add invented cards and IDs where the real app has them. A column with a private name and nothing in it is reported as NOT CHECKED. The report names the column and never a value. SQLite is read directly. PostgreSQL and MySQL are read through the app's own driver (`pg`, `postgres`, `mysql2`, `psycopg2`, `psycopg`, `pymysql`, `MySQLdb`); this part has been tested with a stand-in for the driver, not yet with a real server.
 
@@ -181,7 +185,7 @@ Only `database` is required, but without two users most checks end as NOT CHECKE
 - The app cannot reach other computers while it runs, so no real email, payment or webhook goes out. It also cannot reach other databases on this computer. If this block does not load, no attack is sent.
 - The app sees only the settings in `safebuddy.yml`, not yours. A key that looks live stops the run.
 - A person must allow it. The approval ends after 8 hours (72 at most), and at once when the start command, the setup or the database changes.
-- Reports stay in `.perf/security/`. Emails, passwords and tokens in answers are hidden, and so are keys found in the code, also in what Claude gets.
+- Reports stay in `.perf/security/`. Emails, passwords, tokens, codes, phone numbers and card numbers are hidden in answers, in requests, and in what the app and its tests print. So are keys found in the code, and every password and secret in `safebuddy.yml`, also in what Claude gets. In doubt a value is hidden. It can miss a private value that has no known form and no telling name.
 
 A key that was in Git stays in its history, also after the fix. Replace it where it was made; only you can do that.
 

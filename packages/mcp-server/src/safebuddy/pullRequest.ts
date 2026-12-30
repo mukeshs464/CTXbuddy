@@ -10,9 +10,9 @@ import type { SecurityFinding, SecurityReport } from "@ctx-compile/contract";
 import { copyAt } from "../proofBase.js";
 import { withoutNames } from "./access.js";
 import { NOT_COVERED, commitOf, runCheck } from "./check.js";
-import { hideKeys } from "./code/keys.js";
 import { libraryOf, lookAtCode, ofCode, type CodeLook } from "./code/look.js";
 import { CONFIG_NAME, mayAskPublicList, readSafeConfig, type SafeConfig } from "./config.js";
+import { hideValues } from "./hide.js";
 import { folderInRepo } from "./sarif.js";
 
 export { mayAttack } from "./approval.js";
@@ -159,11 +159,11 @@ export async function checkPull(pull: Pull, o: { compiler: ContextCompiler; say:
     const said = (which: string) => (l: string) => o.say(`${which}: ${l.replace(/, \d+ proven holes$/, "")}`);
     const run = { repoPath, cfg, compiler: o.compiler };
     before = await runCheck({ ...run, ref: pull.base, code: codeBefore, say: said("Before") }).catch((e: Error) => {
-      notes.push(`The version before could not be tested, so nobody knows whether its holes are new: ${hideKeys(e.message)}`);
+      notes.push(`The version before could not be tested, so nobody knows whether its holes are new: ${hideValues(e.message)}`);
       return null;
     });
     after = await runCheck({ ...run, ref: pull.head, code: codeAfter, access: before?.access, say: said("New") }).catch((e: Error) => {
-      problem = `the new version could not be tested: ${hideKeys(e.message)}`;
+      problem = `the new version could not be tested: ${hideValues(e.message)}`;
       return null;
     });
   }

@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import type { SecurityFinding } from "@ctx-compile/contract";
 import { projectFinding } from "../checks/check.js";
+import { DATABASE, insideJwt, JWT, KEYS } from "../hide.js";
 import { findProgram, runProgram } from "./programs.js";
 
 export interface FoundKey {
@@ -19,24 +20,9 @@ export interface FoundKey {
   value: string;
 }
 
-/** Keys that can be told by their form alone. */
-const KEYS: Array<{ kind: string; form: RegExp; sure?: false }> = [
-  { kind: "an AWS key", form: /\b(?:AKIA|ASIA)[A-Z2-7]{16}\b/g },
-  { kind: "a GitHub token", form: /\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_\w{50,})\b/g },
-  { kind: "a GitLab token", form: /\bglpat-[\w-]{20,}/g },
-  { kind: "a live Stripe key", form: /\b[sr]k_live_[A-Za-z0-9]{16,}\b/g },
-  { kind: "a Stripe test key", form: /\b[sr]k_test_[A-Za-z0-9]{16,}\b/g, sure: false },
-  { kind: "a Slack token", form: /\bxox[abprs]-[A-Za-z0-9-]{20,}/g },
-  { kind: "an Anthropic key", form: /\bsk-ant-[\w-]{40,}/g },
-  { kind: "an OpenAI key", form: /\bsk-(?!ant-)(?:proj-)?[A-Za-z0-9_-]{40,}/g },
-  { kind: "a SendGrid key", form: /\bSG\.[\w-]{22}\.[\w-]{43}\b/g },
-  { kind: "an npm token", form: /\bnpm_[A-Za-z0-9]{36}\b/g },
-  { kind: "a private key", form: /-----BEGIN (?:[A-Z]+ )?PRIVATE KEY(?: BLOCK)?-----[\\nr\s]+[A-Za-z0-9+/=]{40,}/g },
-  // Often public on purpose, for maps and Firebase, and then limited to one website.
-  { kind: "a Google API key", form: /\bAIza[\w-]{35}/g, sure: false },
-];
-const DATABASE = /\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?):\/\/[^\s:@/'"`]*:([^\s@/'"`]{4,})@([\w.-]+)/g;
 const NAMED = /(?:secret|token|passw(?:or)?d|api_?key|private_?key|access_?key)\w*["']?\s*(?:=>|:=|[:=])\s*["'`]([^"'`\s]{12,})["'`]/gi;
+/** Passwords that people think of are shorter and less random than keys. */
+const PASSWORD = /\b\w*(?:passw(?:or)?d|passwd|pwd)["']?\s*(?:=>|:=|[:=])\s*["'`]([^"'`\s]{8,})["'`]/gi;
 const SETTING = /^\s*(?:export\s+)?\w*(?:SECRET|TOKEN|PASSW|API_?KEY|PRIVATE_?KEY|ACCESS_?KEY)\w*\s*=\s*["']?([^\s"'#]{6,})/gim;
 
 const ADDRESS = /:\/\/|^\/|^[\w.-]+\.[a-z]{2,5}$/i;
@@ -72,18 +58,13 @@ export function keysIn(file: string, text: string, formOnly = false): FoundKey[]
   for (const { kind, form, sure } of KEYS) for (const m of text.matchAll(form)) add(kind, m[0], m.index, sure !== false);
   // `db` or `localhost` is a container or this computer: such a password is rarely a real one.
   for (const m of text.matchAll(DATABASE)) add(DATABASE_PASSWORD, m[1], m.index, m[2].includes(".") && !/^127\./.test(m[2]));
+  // Such a token opens the whole database; the public one looks the same from outside.
+  for (const m of text.matchAll(JWT)) if (insideJwt(m[1])?.role === "service_role") add("a Supabase service key", m[0], m.index, true);
   if (formOnly) return out;
   if (SETTINGS_FILE.test(file)) for (const m of text.matchAll(SETTING)) add("a secret setting", m[1], m.index, m[1].length >= 10 && /\d/.test(m[1]) && /[a-z]/i.test(m[1]));
   if (!NOISY.test(file)) for (const m of text.matchAll(NAMED)) if (looksRandom(m[1]) && !ADDRESS.test(m[1])) add(LOOKS_SECRET, m[1], m.index, false);
+  if (!NOISY.test(file)) for (const m of text.matchAll(PASSWORD)) if (/\d/.test(m[1]) && /[a-z]/i.test(m[1]) && /[A-Z]|[^\w]/.test(m[1]) && !ADDRESS.test(m[1])) add(LOOKS_SECRET, m[1], m.index, false);
   return out;
-}
-
-/** What an answer or packet may not show. */
-export function hideKeys(text: string, known: Iterable<string> = []): string {
-  let out = text;
-  for (const value of known) if (value.length >= 6) out = out.replaceAll(value, "<hidden key>");
-  for (const { form } of KEYS) out = out.replace(form, "<hidden key>");
-  return out.replace(DATABASE, (all, password: string) => all.replace(password, "<hidden>"));
 }
 
 const git = (dir: string, args: string[]) => runProgram(findProgram("git") ?? "git", args, dir);
@@ -190,7 +171,7 @@ export async function keysBeforeCommit(repoPath: string): Promise<SecurityFindin
   return findings;
 }
 
-const HISTORY_WORDS = "AKIA|ASIA|gh[pousr]_|github_pat_|glpat-|k_live_|xox[abprs]-|(^|[^a-z])sk-[A-Za-z0-9_-]{20}|SG\\.[A-Za-z0-9_-]{22}|npm_[A-Za-z0-9]{36}|PRIVATE KEY|://[^ ]*:[^ ]*@";
+const HISTORY_WORDS = "AKIA|ASIA|gh[pousr]_|github_pat_|glpat-|k_live_|xox[abprs]-|(^|[^a-z])sk-[A-Za-z0-9_-]{20}|SG\\.[A-Za-z0-9_-]{22}|npm_[A-Za-z0-9]{36}|whsec_|hooks\\.slack\\.com|api/webhooks/|:AA[A-Za-z0-9_-]{33}|hf_[A-Za-z0-9]{30}|gsk_[A-Za-z0-9]{40}|GOCSPX-|shp(at|ca|pa|ss)_|sb_secret_|do[opr]_v1_|eyJ[A-Za-z0-9_-]{8,}\\.|PRIVATE KEY|://[^ ]*:[^ ]*@";
 
 /** Keys that were in a file once: `git log` shows every line that was ever added. */
 async function keysInHistory(repoPath: string, commit: string): Promise<Array<FoundKey & { commit: string }> | null> {

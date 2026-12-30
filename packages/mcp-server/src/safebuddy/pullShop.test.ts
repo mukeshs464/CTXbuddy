@@ -15,7 +15,7 @@ after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retry
 
 test("a pull request that opens holes is blocked with the proof, and one that only moves code is not", async () => {
   const load = (file: string) => import(pathToFileURL(path.join(SHOP, file)).href);
-  const { PULLS, NEW_KEY } = (await load("fixes.mjs")) as { PULLS: Array<{ branch: string; opened: string[] }>; NEW_KEY: string };
+  const { PULLS, NEW_KEY, HOLES } = (await load("fixes.mjs")) as { PULLS: Array<{ branch: string; opened: string[] }>; NEW_KEY: string; HOLES: string[] };
   const { makeRepo } = (await load("make-repo.mjs")) as { makeRepo(dir: string): void };
   const check = async (branch: string, port: number) => {
     const repoPath = path.join(root, `shop${port}`);
@@ -41,5 +41,5 @@ test("a pull request that opens holes is blocked with the proof, and one that on
   assert.ok(!text.includes(NEW_KEY));
 
   assert.equal(fine.verdict, "NO NEW HOLE", fine.problem);
-  assert.deepEqual([fine.opened.length, fine.maybeOld.length, fine.closed.length, fine.stillOpen], [0, 0, 0, 21]);
+  assert.deepEqual([fine.opened.length, fine.maybeOld.length, fine.closed.length, fine.stillOpen], [0, 0, 0, HOLES.filter((h) => !h.startsWith("old-library")).length]);
 });

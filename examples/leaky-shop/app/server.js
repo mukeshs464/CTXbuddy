@@ -8,6 +8,7 @@ const account = require('./routes/account');
 const admin = require('./routes/admin');
 const checkout = require('./routes/checkout');
 const webhooks = require('./routes/webhooks');
+const people = require('./routes/people');
 
 const app = express();
 // Signatures are made over the message as it arrived.
@@ -49,6 +50,7 @@ app.use('/api/account', account);
 app.use('/api/admin', admin);
 app.use('/api/checkout', checkout);
 app.use('/api/webhooks', webhooks);
+app.use('/api/people', people);
 
 if (require.main === module) {
   const port = Number(process.env.PORT) || 3000;

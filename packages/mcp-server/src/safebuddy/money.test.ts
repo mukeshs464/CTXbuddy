@@ -9,7 +9,7 @@ import path from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import type { Row } from "./access.js";
-import { hidePrivate } from "./answers.js";
+import { hidePrivate } from "./hide.js";
 import { normalOrder, orderPrice, paidStatus } from "./checks/money.js";
 import { signed, webhookSignature } from "./checks/webhooks.js";
 import { connectionFindings } from "./code/connections.js";
@@ -55,8 +55,8 @@ async function inShop(pages: Record<string, Page>, bodies: Record<string, unknow
     });
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
-  const app = { port: (server.address() as AddressInfo).port, databaseStamp: () => null, reset: async () => {} } as unknown as TestApp;
-  const cfg = { users: {}, make: [], webhooks: [], app: { bodies: {} }, bodies } as unknown as SafeConfig;
+  const app = { dir: "/no/such/copy", port: (server.address() as AddressInfo).port, databaseStamp: () => null, reset: async () => {} } as unknown as TestApp;
+  const cfg = { users: {}, make: [], webhooks: [], env: {}, database: { kind: "memory" }, app: { bodies: {} }, bodies } as unknown as SafeConfig;
   const world = new World(cfg, app, rows);
   try {
     await world.open();

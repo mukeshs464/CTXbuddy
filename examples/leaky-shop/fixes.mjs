@@ -38,6 +38,8 @@ export const HOLES = [
   "webhook-repeat POST /api/webhooks/payment",
   "plain-data cards.number",
   "plain-data users.tax_id",
+  "private-in-answers GET /api/people/me",
+  "error-details error messages",
 ];
 
 const ORDERS = "routes/orders.js";
@@ -129,7 +131,21 @@ const MONEY = [
   { branch: "wrong/tax-id-hashed", why: "the profile cannot show the last digits any more", cause: "plain-data:users", expected: "BROKE SOMETHING", edits: [["seed.js", "role, taxId,", "role, hashPassword(taxId),"]] },
 ];
 
+const PEOPLE = "routes/people.js";
+const REST = "const { tax_id, bank_account, ...me } = req.user;";
+const FAILED = "res.status(404).json({ error: e.message });";
+const ANSWERS = [
+  { branch: "good/answers", cause: `private-in-answers:${PEOPLE}`, expected: "CLOSED", edits: [[PEOPLE, REST, "const { id, name, email, phone, role } = req.user;\n  const me = { id, name, email, phone, role };"]] },
+  { branch: "good/answers-covered", cause: `private-in-answers:${PEOPLE}`, expected: "CLOSED", edits: [[PEOPLE, "res.json(me);", "res.json({ ...me, password: '********' });"]] },
+  { branch: "good/errors", cause: "error-details:app", expected: "CLOSED", edits: [[PEOPLE, FAILED, "res.status(404).json({ error: 'no such letter' });"]] },
+  { branch: "wrong/answers-renamed", why: "sends the same hash under another name", cause: `private-in-answers:${PEOPLE}`, expected: "STILL OPEN", edits: [[PEOPLE, "res.json(me);", "const { password, ...rest } = me;\n  res.json({ ...rest, check: password });"]] },
+  { branch: "wrong/answers-base64", why: "writes the hash in base64", cause: `private-in-answers:${PEOPLE}`, expected: "STILL OPEN", edits: [[PEOPLE, "res.json(me);", "res.json({ ...me, password: undefined, extra: Buffer.from(me.password).toString('base64') });"]] },
+  { branch: "wrong/answers-too-few", why: "takes the email out too", cause: `private-in-answers:${PEOPLE}`, expected: "BROKE SOMETHING", edits: [[PEOPLE, "res.json(me);", "res.json({ id: me.id, name: me.name, phone: me.phone, role: me.role });"]] },
+  { branch: "wrong/errors-stack", why: "sends the lines of code instead", cause: "error-details:app", expected: "STILL OPEN", edits: [[PEOPLE, FAILED, "res.status(404).json({ error: 'failed', details: e.stack.split('\\n').slice(1).join('\\n') });"]] },
+];
+
 export const FIXES = [
+  ...ANSWERS,
   ...SETTINGS,
   ...MONEY,
   { branch: "good/orders", cause: `owner-only:${ORDERS}`, expected: "CLOSED", edits: [[ORDERS, READ, ownRead], [ORDERS, DELETE, ownDelete]] },

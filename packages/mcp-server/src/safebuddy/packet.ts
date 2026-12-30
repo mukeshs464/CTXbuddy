@@ -2,10 +2,11 @@
 import { randomBytes } from "node:crypto";
 import type { ContextCompiler } from "@ctx-compile/compiler";
 import type { SecurityFinding, SecurityReport } from "@ctx-compile/contract";
-import { filesIn, hideKeys, keysInFiles, PRACTICE, readText } from "./code/keys.js";
+import { filesIn, keysInFiles, PRACTICE, readText } from "./code/keys.js";
 import { loads } from "./code/libraries.js";
 import { isCodeCause } from "./code/look.js";
 import { hideCards } from "./data/kinds.js";
+import { hideKeys } from "./hide.js";
 import { isDataCause } from "./data/stored.js";
 import { isSettingsCause } from "./site/app.js";
 import { paramsOf, type Page } from "./surface.js";
@@ -100,6 +101,22 @@ const RULES: Record<string, Rule> = {
     rule: "The web server gives out only a folder that is meant for everybody, never the project's own folder.",
     stays: ["Pictures, styles and scripts that the pages use are still given out, at the same addresses."],
     code: /express\.static|serveStatic|sendFile|StaticFiles|static_folder|send_from_directory|send_file/,
+  },
+  "private-in-answers": {
+    rule: "An answer holds only the fields that its page needs. Passwords and their hashes, keys, codes and whole card numbers never leave the server, whoever asks.",
+    stays: ["Every other field is still there, with the same name and value."],
+    how: [
+      "Name the fields that may be sent, in the query or where the answer is built. Do not send the whole record and delete single fields: the next new column would be shown again.",
+      "Look at every place that sends the same record, also the answer after creating or changing it, and what is put into a login token.",
+      "A number that people have to recognise is cut on the server, for example to its last four digits.",
+      "A key that was shown has to be replaced where it was made; the code alone cannot undo that.",
+    ],
+  },
+  "error-details": {
+    rule: "When something fails, the visitor gets a short general message. Code lines, folders and database errors go only to the server's log.",
+    stays: ["The status codes stay as they are, and people are still told what they can correct themselves."],
+    code: /catch\s*\(|\.stack\b|err(?:or)?\.message|app\.use\(\s*\(?\s*err|errorhandler|exception_handler|traceback|except\b.*:/,
+    how: ["Handle it in one place for all pages, after the last route."],
   },
   "secrets-in-logs": {
     rule: "No password, token or session cookie is written to the log, whether a login works or not.",
@@ -196,7 +213,7 @@ async function projectPacket(repoDir: string, report: SecurityReport, cause: str
   ].join("\n");
 }
 
-export const needsPages = (cause: string): boolean => !isCodeCause(cause) && !isSettingsCause(cause) && !isDataCause(cause);
+export const needsPages = (cause: string): boolean => !isCodeCause(cause) && !isSettingsCause(cause) && !isDataCause(cause) && !cause.startsWith("error-details:");
 
 /** A packet goes to an AI, so no key of the project may be in it, whatever it is about. */
 export async function fixPacket(o: Parameters<typeof buildPacket>[0]): Promise<string> {

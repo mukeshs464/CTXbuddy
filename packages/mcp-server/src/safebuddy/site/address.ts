@@ -11,6 +11,7 @@ import { projectFinding } from "../checks/check.js";
 import { keysIn } from "../code/keys.js";
 import { askOsv, keyOf, worst, type Library, type LookUp } from "../code/libraries.js";
 import { FOREIGN } from "./app.js";
+import { detailsIn, leaksIn } from "../shown.js";
 import { cookieFindings, headerFindings, readCookie, type Shown } from "./rules.js";
 import { isThisComputer, visit } from "./visit.js";
 
@@ -195,6 +196,18 @@ export async function checkAddress(raw: string, o: { say?: (line: string) => voi
     add("leaked-key", "13.3.1", `${k.file}: ${k.kind}`, { result: k.sure ? "HOLE PROVEN" : "POSSIBLE", severity: k.sure ? "high" : "low", reason: k.sure ? `${k.kind} is in a file that everybody can open, line ${k.line}. Replace it where it was made, then keep it on the server` : `${k.kind} is in a public file, line ${k.line}; some are public on purpose, if they are limited to this website` });
   }
   if (keys.length === 0) add("leaked-key", "13.3.1", "keys in public files", { result: "SAFE", reason: `none in ${pages.length} pages and ${opened.length} scripts` });
+
+  const shown = pages.flatMap((s) => {
+    const answer = { status: s.status, type: s.type, text: s.text, headers: s.headers };
+    // Keys were looked for above.
+    return leaksIn(answer, { everybody: true }).filter((l) => l.field && !keys.some((k) => k.value === l.value)).map((l) => ({ ...l, at: new URL(s.address).pathname }));
+  });
+  for (const l of new Map(shown.map((x) => [`${x.what} ${x.field} ${x.at}`, x])).values()) {
+    add("private-in-answers", "14.2.6", `${l.at}: ${l.field}`, { result: l.sure ? "HOLE PROVEN" : "POSSIBLE", severity: l.severity, reason: `the page shows everybody ${l.what} in the field \`${l.field}\`` });
+  }
+  if (shown.length === 0) add("private-in-answers", "14.2.6", "private data in pages", { result: "SAFE", reason: `no password, key or card data that SafeBuddy knows in ${pages.length} pages` });
+  const failed = pages.find((s) => detailsIn({ status: s.status, type: s.type, text: s.text, headers: s.headers }, "\0"));
+  if (failed) add("error-details", "16.5.1", new URL(failed.address).pathname, { result: "HOLE PROVEN", severity: "medium", reason: "an error page shows the code or the database error behind it" });
 
   const libraries = visibleLibraries([...scripts], opened);
   if (libraries.length === 0) add("old-library", "15.2.1", "visible libraries", { result: "NOT CHECKED", reason: "the site shows no library versions; with the code, SafeBuddy reads them from the lock file" });

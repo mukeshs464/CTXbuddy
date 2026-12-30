@@ -2,10 +2,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { SecurityFinding } from "@ctx-compile/contract";
-import { hidePrivate, worked } from "../answers.js";
+import { worked } from "../answers.js";
 import { projectFinding, proofOf } from "../checks/check.js";
 import { logIn } from "../client.js";
-import { filesIn, hideKeys, readText } from "../code/keys.js";
+import { filesIn, readText } from "../code/keys.js";
+import { hidePrivate } from "../hide.js";
 import { atOnce } from "../pool.js";
 import type { World } from "../world.js";
 import { blockedByOwnPolicy, cookieFindings, headerFindings, readCookie, THE_COPY, type Shown } from "./rules.js";
@@ -171,7 +172,7 @@ async function logs(world: World): Promise<SecurityFinding> {
       const line = all.split(/\r?\n/).find((l) => l.includes(value) || l.includes(encodeURIComponent(value)));
       if (line === undefined) continue;
       const shown = secrets.reduce((l, [, v]) => l.replaceAll(v, "<hidden>").replaceAll(encodeURIComponent(v), "<hidden>"), line);
-      return say({ result: "HOLE PROVEN", severity: "medium", reason: `${what} is written to ${where}: ${hideKeys(hidePrivate(shown, 160))}` });
+      return say({ result: "HOLE PROVEN", severity: "medium", reason: `${what} is written to ${where}: ${hidePrivate(shown, 160)}` });
     }
   }
   return say({ result: "SAFE", reason: `after a right and a wrong login, neither password nor session is in ${texts.map(([w]) => w).join(", ")}` });

@@ -11,12 +11,15 @@ import { MONEY_CHECKS } from "./checks/money.js";
 import { WEBHOOK_CHECKS } from "./checks/webhooks.js";
 import { lookAtCode, type CodeLook } from "./code/look.js";
 import type { SafeConfig } from "./config.js";
+import { hideCards } from "./data/kinds.js";
 import { dataFindings } from "./data/stored.js";
 import { atOnce } from "./pool.js";
 import { settingsFindings } from "./site/app.js";
-import { findPages } from "./surface.js";
+import { hideKeys } from "./hide.js";
+import { secretsOf } from "./shown.js";
+import { findPages, paramsOf } from "./surface.js";
 import { TestApp } from "./testApp.js";
-import { World } from "./world.js";
+import { ENDS_SESSION, ONLY_ONCE, World } from "./world.js";
 
 export const CHECKS: Check[] = [...ACCESS_CHECKS, ...MONEY_CHECKS, ...WEBHOOK_CHECKS];
 
@@ -24,6 +27,7 @@ export const CHECKS: Check[] = [...ACCESS_CHECKS, ...MONEY_CHECKS, ...WEBHOOK_CH
 export const NOT_COVERED = [
   "input: SQL injection, XSS, wrong or very long values, uploads, reading files, calling internal addresses",
   "accounts: CSRF, rate limits, sessions after logout, how passwords are stored",
+  "errors that only wrong input causes: the messages of failed requests were read, but none was made to fail with bad values",
   "HTTPS on the real address: `safebuddy site <address>` looks at that",
   "money: coupons used twice, refunds, stock, and two orders at the same moment",
 ];
@@ -109,10 +113,11 @@ export async function runCheck(o: {
     // Last, so that everything the app stored from the requests is looked at too.
     const data = await dataFindings(world);
     const code = await reading;
-    const findings = [...attacks, ...settings, ...data.findings, ...code.findings];
+    await askMore(world);
+    const findings = [...attacks, ...world.shown.findings(), ...settings, ...data.findings, ...code.findings];
     const unknown = o.cfg.webhooks.filter((w) => !world.rows.some((r) => r.page.id === w.request)).map((w) => w.request);
     const now = new Date();
-    return {
+    return clean(o.cfg, {
       schemaVersion: "1" as const,
       kind: "check" as const,
       runId: newRunId("check", now),
@@ -122,8 +127,44 @@ export async function runCheck(o: {
       findings,
       notCovered: NOT_COVERED,
       notes: [...world.notes, ...code.notes, ...(unknown.length ? [`Not checked, because the app has no such page: ${unknown.join(", ")}, under \`webhooks\` in safebuddy.yml.`] : [])],
-    };
+    });
   });
+}
+
+const MAX_ASKED = 15;
+
+/** What an ordinary visitor also meets: the scripts of the pages, an address that does not exist, and an item that is gone. */
+export async function askMore(world: World): Promise<void> {
+  const nobody = world.get("nobody");
+  const scripts = new Set<string>();
+  const base = `http://127.0.0.1:${world.app.port}`;
+  for (const { path: at, answer } of world.allSeen()) {
+    if (!/html/i.test(answer.type)) continue;
+    for (const [, src] of answer.text.matchAll(/<script\b[^>]*\bsrc=["']?([^"'\s>]+)/gi)) {
+      const url = URL.canParse(src, base + at) ? new URL(src, base + at) : null;
+      if (url?.origin === base) scripts.add(decodeURI(url.pathname));
+    }
+  }
+  const who = world.has("a") ? world.get("a") : nobody;
+  const gone = world.rows.filter((r) => r.page.method === "GET" && paramsOf(r.page.path).length === 1 && !ENDS_SESSION.test(r.page.path) && !ONLY_ONCE.test(r.page.path)).map((r) => r.page.path.replace(/:\w+/, "no-such-item"));
+  // An app that does not answer one of these was already told about by the other checks.
+  const ask = (v: typeof nobody) => (p: string) => v.send("GET", p).then(() => {}, () => {});
+  const chosen = [...scripts].sort().slice(0, MAX_ASKED);
+  for (const s of chosen) world.shown.scripts.add(s);
+  await atOnce(chosen, ask(nobody));
+  await atOnce(["/safebuddy-no-such-page", ...gone.slice(0, MAX_ASKED)], ask(who));
+}
+
+/** The last gate: whatever a check wrote, no secret of safebuddy.yml and no key is saved or shown. */
+export function clean(cfg: SafeConfig, report: SecurityReport): SecurityReport {
+  const known = secretsOf(cfg).map(([, v]) => v);
+  const hide = (s: string) => hideKeys(hideCards(s), known);
+  return {
+    ...report,
+    findings: report.findings.map((f) => ({ ...f, reason: hide(f.reason), ...(f.proof ? { proof: { ...f.proof, request: hide(f.proof.request), answer: hide(f.proof.answer) } } : {}) })),
+    notes: report.notes.map(hide),
+    ...(report.proof ? { proof: { ...report.proof, reasons: report.proof.reasons.map(hide) } } : {}),
+  };
 }
 
 /** Only the checks that read: keys and libraries. Nothing is started, so no settings and no approval are needed. */

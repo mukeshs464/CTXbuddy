@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { SecurityFinding, SecurityProof, SecurityResult, Severity } from "@ctx-compile/contract";
 import type { Row } from "../access.js";
-import { hidePrivate } from "../answers.js";
+import { hidePrivate, hideRequest } from "../hide.js";
 import type { Answer } from "../client.js";
 import type { Decision } from "../verdict.js";
 import { NAMES, type Who, type World } from "../world.js";
@@ -59,7 +59,7 @@ export function projectFinding(o: {
 export function proofOf(who: Who, request: string, got: Answer, right?: { who: Who; answer: Answer }): SecurityProof {
   return {
     as: NAMES[who],
-    request,
+    request: hideRequest(request),
     status: got.status,
     answer: hidePrivate(got.text),
     ...(right ? { rightUser: `${NAMES[right.who]} got status ${right.answer.status}` } : {}),

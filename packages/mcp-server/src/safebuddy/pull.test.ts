@@ -215,7 +215,7 @@ test("GitHub's format has a rule, a place and a level for each finding, and no a
 
 test("every check has a name for people", () => {
   for (const { id } of CHECKS) assert.ok(CHECK_NAMES[id], id);
-  for (const id of ["leaked-key", "key-in-history", "old-library", "connection-settings", "security-headers", "cookie-settings", "cross-site-reading", "exposed-files", "secrets-in-logs", "plain-data", "database-rights", "webhook-signature", "webhook-repeat", "encryption"]) assert.ok(CHECK_NAMES[id], id);
+  for (const id of ["leaked-key", "key-in-history", "old-library", "connection-settings", "security-headers", "cookie-settings", "cross-site-reading", "exposed-files", "secrets-in-logs", "plain-data", "database-rights", "webhook-signature", "webhook-repeat", "private-in-answers", "error-details", "encryption"]) assert.ok(CHECK_NAMES[id], id);
 });
 
 const report = (runId: string, createdAt: string, findings: SecurityFinding[], access: SecurityReport["access"] = []): SecurityReport => ({ schemaVersion: "1", kind: "check", runId, createdAt, commit: "c".repeat(40), access, findings, notCovered: [], notes: [] });
