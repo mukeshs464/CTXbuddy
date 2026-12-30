@@ -123,7 +123,7 @@ test("outline and references point at the right lines", async () => {
   await withRepo(SHOP, async (dir) => {
     const c = new ContextCompiler();
     const outline = await c.outlineFile(dir, "./items.js");
-    assert.deepEqual(outline?.symbols.map((s) => [s.name, s.startLine, s.endLine]), [["loadItems", 2, 4], ["formatPrice", 6, 8]]);
+    assert.deepEqual(outline?.symbols.map((s) => [s.name, s.startLine, s.endLine]), [["loadItems", 2, 4], ["formatPrice", 6, 8], ["setup code", 10, 10]]);
     assert.equal(await c.outlineFile(dir, "missing.js"), null);
     const [target] = await c.findSymbols(dir, "loadItems");
     const refs = await c.findReferences(dir, target);

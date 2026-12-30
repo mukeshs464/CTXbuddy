@@ -165,7 +165,7 @@ export class CodeGraph {
         });
 
         const guessed = !hasRules(sym.language)
-          ? candidateIds.slice(0, 3)
+          ? candidateIds.filter((id) => this.nodes.get(id)?.kind !== "variable").slice(0, 3)
           : candidateIds.length === 1 && !BUILT_IN.has(refName)
             ? candidateIds
             : [];
@@ -177,7 +177,8 @@ export class CodeGraph {
           const isType =
             target.kind === "interface" ||
             target.kind === "type" ||
-            target.kind === "enum";
+            target.kind === "enum" ||
+            target.kind === "variable";
           addEdge(
             sym.id,
             targetId,
@@ -271,6 +272,21 @@ export class CodeGraph {
     return null;
   }
 
+  private baseNames: { files: number; names: Map<string, string[]> } | null = null;
+
+  /** Files by their name without the folder, so that not every import looks at every file. */
+  private byBaseName(): Map<string, string[]> {
+    if (this.baseNames?.files !== this.files.size) {
+      const names = new Map<string, string[]>();
+      for (const file of this.files.keys()) {
+        const name = path.posix.basename(file);
+        names.set(name, [...(names.get(name) ?? []), file]);
+      }
+      this.baseNames = { files: this.files.size, names };
+    }
+    return this.baseNames.names;
+  }
+
   private resolveImportPath(fromFile: string, specifier: string): string | null {
     const normalizedFrom = fromFile.replace(/\\/g, "/");
     const fromDir = path.posix.dirname(normalizedFrom);
@@ -298,10 +314,8 @@ export class CodeGraph {
 
     if (normalizedFrom.endsWith(".java")) {
       const suffix = `${specifier.replace(/\./g, "/")}.java`;
-      for (const file of this.files.keys()) {
-        if (file === suffix || file.endsWith(`/${suffix}`)) return file;
-      }
-      return null;
+      const sameName = this.byBaseName().get(path.posix.basename(suffix)) ?? [];
+      return sameName.find((file) => file === suffix || file.endsWith(`/${suffix}`)) ?? null;
     }
 
     const stripped = specifier.replace(/\.(js|jsx|mjs|cjs)$/, "");
@@ -346,53 +360,32 @@ export class CodeGraph {
     const ids = Array.from(this.nodes.keys());
     if (ids.length === 0) return new Map();
 
-    let rank = new Map<string, number>();
-    for (const id of ids) {
-      rank.set(id, seeds.get(id) ?? 0);
-    }
-
+    // Numbers instead of ids: this runs for every request, over every link of the project.
+    const at = new Map(ids.map((id, i) => [id, i]));
+    const from = ids.map((id) => {
+      const next: number[] = [];
+      const share: number[] = [];
+      for (const e of this.outgoing.get(id) ?? []) if (at.has(e.to)) (next.push(at.get(e.to)!), share.push(e.weight));
+      // Callers count too, but less.
+      for (const e of this.incoming.get(id) ?? []) if (at.has(e.from)) (next.push(at.get(e.from)!), share.push(e.weight * 0.55));
+      const total = share.reduce((a, b) => a + b, 0);
+      return { next, share: share.map((w) => w / total) };
+    });
+    const start = Float64Array.from(ids, (id) => seeds.get(id) ?? 0);
+    let now = start;
     for (let iter = 0; iter < iterations; iter++) {
-      const next = new Map<string, number>();
-      for (const id of ids) {
-        next.set(id, (1 - damping) * (seeds.get(id) ?? 0));
-      }
-
-      for (const id of ids) {
-        const currentRank = rank.get(id) ?? 0;
-        if (currentRank === 0) continue;
-
-        const outEdges = this.outgoing.get(id) ?? [];
-        const inEdges = this.incoming.get(id) ?? [];
-
-        // Combine outgoing (weight 1.0) and incoming callers (weight 0.55)
-        const neighbors: Array<{ target: string; w: number }> = [];
-        let totalW = 0;
-
-        for (const e of outEdges) {
-          neighbors.push({ target: e.to, w: e.weight });
-          totalW += e.weight;
-        }
-        for (const e of inEdges) {
-          const w = e.weight * 0.55;
-          neighbors.push({ target: e.from, w });
-          totalW += w;
-        }
-
-        if (totalW === 0) {
-          // Dangling node teleports back to seeds
-          for (const [seedId, seedVal] of seeds.entries()) {
-            next.set(seedId, (next.get(seedId) ?? 0) + damping * currentRank * seedVal);
-          }
-        } else {
-          for (const nb of neighbors) {
-            const contrib = damping * currentRank * (nb.w / totalW);
-            next.set(nb.target, (next.get(nb.target) ?? 0) + contrib);
-          }
-        }
-      }
-
-      rank = next;
+      const next = new Float64Array(ids.length);
+      /** What stands on symbols without links; it goes back to the seeds. */
+      let loose = 0;
+      from.forEach((links, i) => {
+        if (now[i] === 0) return;
+        if (links.next.length === 0) loose += now[i];
+        links.next.forEach((to, k) => (next[to] += damping * now[i] * links.share[k]));
+      });
+      for (let i = 0; i < next.length; i++) next[i] += (1 - damping + damping * loose) * start[i];
+      now = next;
     }
+    const rank = new Map(ids.map((id, i) => [id, now[i]]));
 
     // Damp generic high-in-degree utility hubs (e.g. theme/request helpers)
     // so they cannot drown out direct task seeds or cross-stack endpoints.

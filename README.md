@@ -31,7 +31,7 @@ flowchart LR
 
 ## Verified Benchmark Results
 
-Reproducible via `npm run benchmark` (`node benchmarks/run.mjs`) across **10 realistic coding tasks** spanning both a 12-file polyglot TypeScript/Python microservice fixture (`benchmarks/fixtures`, 10,046 tokens) and the live `COMPILER_FOR_AI` monorepo (`packages/`, 247,741 tokens). Full breakdown in [benchmarks/REPORT.md](benchmarks/REPORT.md).
+Reproducible via `npm run benchmark` (`node benchmarks/run.mjs`) across **10 coding tasks written for this test** spanning both a 12-file polyglot TypeScript/Python microservice fixture (`benchmarks/fixtures`, 10,046 tokens) and the live `COMPILER_FOR_AI` monorepo (`packages/`, 247,741 tokens). Full breakdown in [benchmarks/REPORT.md](benchmarks/REPORT.md).
 
 Measured next to rtk, ccusage and the same agent without CTXbuddy, including where they do better: [benchmarks/COMPARISON.md](benchmarks/COMPARISON.md). In three real tasks the agent solved the same with 8% fewer tokens, so do not expect the savings of the table below for a whole chat. In a replay of one person's chats in six projects, [switching off what a project never uses](#where-the-tokens-go-and-what-ctxbuddy-takes-out) would have taken out another 14 to 63% of all tokens sent.
 
@@ -44,6 +44,8 @@ Pricing model: Frontier = **$2.50 / 1M input tokens** (Baselines A & B, and comp
 | **Compiler @ 1,500 tok + Router** | **1,179** | **89.4%** | **98.0%** | **100.0%** (35/35) | 17.52 ms | 7 / 3 | **$1.18** | **95.8%** | **99.2%** |
 | **Compiler @ 2,500 tok + Router** | **1,614** | **85.6%** | **97.2%** | **100.0%** (35/35) | 14.10 ms | 5 / 5 | **$2.97** | **89.4%** | **97.9%** |
 | **Compiler @ 4,000 tok + Router** | **2,081** | **81.4%** | **96.4%** | **100.0%** (35/35) | 13.52 ms | 5 / 5 | **$4.14** | **85.2%** | **97.1%** |
+
+> **The 100% is not how often CTXbuddy finds the right code in real work.** These ten tasks were written for this test, and they name the functions or files they need. In real commits it finds far less: see [Does it pick the right code?](benchmarks/COMPARISON.md#does-it-pick-the-right-code).
 
 This table is from before the [current way of choosing code](#how-the-code-is-chosen). Run again on 2026-12-24 with it, the ten tasks got 35 of 35 needed symbols at every budget; one task was changed, because it named a function that no longer exists.
 
@@ -159,13 +161,18 @@ Every function, method, class and page gets four scores from 0 to 1 (`packages/c
 | Links | 0.5 | What the matching functions call, and what calls them (PageRank over the call graph). |
 | History | 0.5 | Files that earlier commits with a similar message changed. |
 
-Test files count for a third unless the request is about a failing test. Code in `src/main` is never a test, whatever its name. The packet is then filled in this order until the token budget is used:
+Test files count for a third unless the request is about a failing test. Code in `src/main` is never a test, whatever its name. Constants, settings, setup lines and tests count as pieces too. What `compile_context` answers depends on the request:
 
-1. The function or page that the request names, or else the best match.
-2. Everything else the request names.
-3. What the first one calls.
-4. The best of the rest. No piece takes more than a quarter of the budget, and a large class comes as an outline: its fields, and the first line of each method with its line numbers.
-5. A short list of other likely places, with file, name and line, for Claude to read itself.
+| The request | The answer |
+|---|---|
+| Names a function, class, constant or page | That code in full, what it calls, and a list of other likely places |
+| Names no code, in a project of more than 4,000 tokens | **Only a list**: up to 20 files with up to 12 names and lines each. The best match by words is wrong too often to send its code |
+| Comes with `focusSymbols`, the places Claude chose from the list | Those in full, and little else, in up to 8,000 tokens |
+| Any, in a project that fits in the budget | The best matches in full |
+
+A large class comes as an outline: its fields, and the first line of each method with its line numbers. Callers that cannot choose, such as the pull request check, get the best matches as code.
+
+How often this finds the right code in real commits, and how often not: [benchmarks/COMPARISON.md](benchmarks/COMPARISON.md#does-it-pick-the-right-code).
 
 Each piece says why it is there (`named in the request`, `called by findOrders`, `matches order, total`). A packet is a start and not a limit: the rules that `setup` writes tell Claude to read any file it leaves out, and to read a function in full before changing it.
 

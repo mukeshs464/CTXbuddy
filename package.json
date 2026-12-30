@@ -13,6 +13,7 @@
     "test": "npm run test --workspaces --if-present",
     "typecheck": "npm run typecheck -w @ctx-compile/contract && npm run typecheck -w @ctx-compile/compiler && npm run typecheck -w @ctx-compile/mcp-server && npm run typecheck -w @ctx-compile/router && npm run typecheck -w @ctx-compile/pr-bot",
     "benchmark": "node benchmarks/run.mjs",
+    "benchmark:commits": "node benchmarks/commits.mjs",
     "benchmark:agy": "node benchmarks/antigravity-ab.mjs",
     "init:mcp": "node packages/mcp-server/dist/cli.js init",
     "pr-bot": "node packages/pr-bot/dist/cli.js"

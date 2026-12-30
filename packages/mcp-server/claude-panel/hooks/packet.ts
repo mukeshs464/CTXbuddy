@@ -2,7 +2,7 @@ import type { Opened, Packet, Piece } from '../types'
 
 const PIECE = /^\/\/ \[(full|skeleton|outline|signature|stub)\] (.+?):(\d+)-(\d+) (.+?)(?: - (.+))?$/
 const PLACE = /^\/\/ (\S.*?): (\S+:\d+(?:, .+)?)$/
-const OTHERS = /^\/\/ Not sent, but may matter too/
+const OTHERS = /^\/\/ (?:Not sent, but may matter too|Likely places)/
 
 /** Reads the text that `compile_context` answered: the panel shows what Claude really got. */
 export function readPacket(text: string, isHelper: boolean): Packet | null {

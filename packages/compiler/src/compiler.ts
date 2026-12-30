@@ -53,7 +53,7 @@ const GIT_COCHANGE_TTL_MS = 30_000;
 
 const DISK_CACHE_DIR = ".ctx-compile";
 /** Raise this when the parser's output changes, so old caches are dropped. */
-const DISK_CACHE_VERSION = 4;
+const DISK_CACHE_VERSION = 5;
 
 export interface IncrementalIndexStats {
   parsedFiles: number;
@@ -246,13 +246,13 @@ export class ContextCompiler {
     const start = performance.now();
     await this.indexRepo(repoRoot);
 
-    const tokenBudget = request.tokenBudget ?? 4000;
     const ranking = rankSymbols(this.graph, request.task, this.gitCoChangesCache?.commits);
     const compileTimeMs = Math.round(performance.now() - start);
 
     return packContext(this.graph, {
       task: request.task,
-      tokenBudget,
+      tokenBudget: request.tokenBudget,
+      shortlist: request.shortlist,
       ranking,
       compileTimeMs,
       minRelevanceScore: request.minRelevanceScore,
@@ -498,6 +498,7 @@ export class ContextCompiler {
    */
   async deleteSymbol(repoRoot: string, symbol: SymbolNode): Promise<{ ok: true } | { ok: false; error: string }> {
     const no = (error: string) => ({ ok: false as const, error: `${error}; nothing was deleted` });
+    if (/[ /]/.test(symbol.name) && symbol.kind === "variable") return no(`${symbol.filePath}:${symbol.startLine} is setup code without a name of its own`);
     const root = path.resolve(repoRoot);
     const uses = new Set((await this.findReferences(repoRoot, symbol)).map((r) => `${r.from.filePath}:${r.line}`));
     if (symbol.kind !== "method") {
@@ -682,31 +683,23 @@ async function collectSourceFiles(
   rootDir: string,
   ignoreMatcher: CtxIgnoreMatcher
 ): Promise<CollectedFile[]> {
-  const results: CollectedFile[] = [];
-
-  async function walk(current: string): Promise<void> {
+  // Everything in a folder at once, in the order of the folder: one by one takes seconds in a large project.
+  async function walk(current: string): Promise<CollectedFile[]> {
     const entries = await fs.readdir(current, { withFileTypes: true });
-    if (path.basename(current) === "vendor" && entries.some((e) => VENDORED.includes(e.name))) return;
-    for (const entry of entries) {
-      if (IGNORE_DIRS.has(entry.name)) continue;
-      const fullPath = path.join(current, entry.name);
-      const relPath = path.relative(rootDir, fullPath).replace(/\\/g, "/");
-      if (entry.isDirectory()) {
-        if (ignoreMatcher.isIgnored(relPath, true)) continue;
-        await walk(fullPath);
-      } else if (entry.isFile() && detectLanguage(entry.name)) {
-        if (ignoreMatcher.isIgnored(relPath, false)) continue;
+    if (path.basename(current) === "vendor" && entries.some((e) => VENDORED.includes(e.name))) return [];
+    const found = await Promise.all(
+      entries.map(async (entry): Promise<CollectedFile[]> => {
+        if (IGNORE_DIRS.has(entry.name)) return [];
+        const fullPath = path.join(current, entry.name);
+        const relPath = path.relative(rootDir, fullPath).replace(/\\/g, "/");
+        if (entry.isDirectory()) return ignoreMatcher.isIgnored(relPath, true) ? [] : walk(fullPath);
+        if (!entry.isFile() || !detectLanguage(entry.name) || ignoreMatcher.isIgnored(relPath, false)) return [];
         const stat = await fs.stat(fullPath);
-        results.push({
-          absPath: fullPath,
-          relPath,
-          mtimeMs: stat.mtimeMs,
-          size: stat.size,
-        });
-      }
-    }
+        return [{ absPath: fullPath, relPath, mtimeMs: stat.mtimeMs, size: stat.size }];
+      })
+    );
+    return found.flat();
   }
 
-  await walk(rootDir);
-  return results;
+  return walk(rootDir);
 }

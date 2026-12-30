@@ -103,6 +103,11 @@ export interface CompileRequest {
   maxPerFile?: number;
   /** Symbol ids or names the caller already has in its conversation; they are not sent again. */
   excludeSymbols?: string[];
+  /**
+   * For a caller that can choose: when the task names no code, answer with a list of likely places
+   * instead of code, and when `focusSymbols` are given, send those and little else.
+   */
+  shortlist?: boolean;
 }
 
 export type ResolutionTier = 1 | 2 | 3;
@@ -160,6 +165,10 @@ export interface CompileResult {
   compileTimeMs: number;
   items: CompiledItem[];
   otherPlaces: OtherPlace[];
+  /** No code was sent, only `otherPlaces` to choose from. */
+  isList?: boolean;
+  /** `focusSymbols` that no code has. */
+  notFound?: string[];
   formattedPacket: string;
   metrics: GraphMetrics;
   activeEdges: GraphEdge[];

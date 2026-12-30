@@ -145,6 +145,29 @@ Measured on 2026-12-24. Three real past fixes from DevBuddy (Java, 299 to 608 fi
 - In the second task the packet did not contain the file with the bug, and the agent found it by searching. In the third it began with test files, because the request said "load test". Both causes were fixed afterwards, and these numbers are from before that.
 - Three tasks are few: a difference of this size can be chance. The tools were called through a script, not through a connected MCP server.
 
+## Does it pick the right code?
+
+Measured on 2026-12-31 with real commits instead of tasks written for the test. CTXbuddy gets a commit's message and the code from before it. The commit then shows which lines had to change, and counted is how many of these places the answers showed. "Before" is the version of 2026-12-30, which always sent its best guesses as code.
+
+| | DevBuddy, 60 commits not used for tuning | DevBuddy, 60 commits used for tuning | CTXbuddy, 17 commits |
+|---|---:|---:|---:|
+| Changed places visible in the first answer: before, now | 10%, 0% | 14%, 3% | 26%, 6% |
+| Named in the first answer: before, now | 42%, **54%** | 43%, **76%** | 56%, **65%** |
+| Visible after choosing, at most: before, now | 33%, **46%** | 35%, **62%** | 47%, **57%** |
+| Tokens of both answers: before, now | 7,071, **4,850** | 7,267, **6,310** | 7,568, **5,425** |
+
+- **It is far from always right.** On the commits in the first column, about half of the places that had to change were not even named, so Claude still has to search.
+- **"After choosing" is a limit, not a result.** No AI was involved: the test always chooses the right ones from what the first answer named. How well Claude chooses has not been measured. With one wrong choice for each right one, the first column was 26% before and 45% now.
+- **The first answer now mostly holds no code** (57 of 60 in the first column were only a list), so Claude needs a second call. The guesses it replaces showed 10% of the places, for about 3,900 tokens.
+- The length of the list was chosen earlier with commits of all three columns, so the first column is not completely unseen.
+- A commit message is not a request: some name the code, others say little about it. A second correct way to make the change counts as a miss.
+
+Repeat it on any project; the project itself is only read:
+
+```bash
+node benchmarks/commits.mjs <project folder> --count 60
+```
+
 ## Not compared
 
 serena was not run, so nothing here is measured against it. From its documentation: it uses language servers, which know the types and cover over 40 languages. CTXbuddy matches names and imports without installing anything, in 13 languages, and can be wrong where two things share a name.

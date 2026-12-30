@@ -7,6 +7,7 @@ import { planFileRename, type FileRename } from "./rename.js";
 import { normalizeRoutePath } from "./routePath.js";
 import { readGuards, type FileGuards } from "./guards.js";
 import { loopedCalls, type LoopedCall } from "./pages.js";
+import { topLevelPieces } from "./topLevel.js";
 import type {
   RouterMount,
   SupportedLanguage,
@@ -121,12 +122,13 @@ export class AstParser {
     const lines = source.split(/\r?\n/);
 
     if (hasRules(language)) {
+      const declared = extractByRules(tree.rootNode, relativeFilePath, language, lines);
       const parsed = {
         language,
         imports: findImports(tree.rootNode, language).filter(Boolean),
         importBindings: {},
         routerMounts: [],
-        symbols: extractByRules(tree.rootNode, relativeFilePath, language, lines),
+        symbols: [...declared, ...extractTopLevel(tree.rootNode, relativeFilePath, language, lines, declared, {})],
         rawTokens: countTokens(source),
       };
       tree.delete();
@@ -159,6 +161,7 @@ export class AstParser {
         routerPrefixes
       );
     }
+    symbols.push(...extractTopLevel(tree.rootNode, relativeFilePath, language, lines, symbols, importBindings));
 
     tree.delete();
 
@@ -832,6 +835,65 @@ function extractByRules(root: SyntaxNode, filePath: string, language: SupportedL
       ...(calledRoutes.length > 0 ? { calledRoutes } : {}),
     };
   });
+}
+
+/** Constants, setup lines and tests, and a link to each constant from the functions that use it. */
+function extractTopLevel(
+  root: SyntaxNode,
+  filePath: string,
+  language: SupportedLanguage,
+  lines: string[],
+  declared: SymbolNode[],
+  importBindings: Record<string, string>
+): SymbolNode[] {
+  const pieces = topLevelPieces(root, declared).map(({ nodes, name, isTest }): SymbolNode => {
+    const [first, last] = [nodes[0], nodes[nodes.length - 1]];
+    const startLine = first.startPosition.row + 1;
+    const endLine = last.endPosition.row + 1;
+    const docComment = getLeadingDocComment(lines, first.startPosition.row, HASH_COMMENTS.has(language));
+    const code = nodes.length === 1 ? first.text : lines.slice(startLine - 1, endLine).join("\n");
+    const body = docComment ? `${docComment}\n${code}` : code;
+    const tokensFull = countTokens(body);
+    const skeleton = makeSkeletonFromNode(body, language, tokensFull);
+    const top = code.split(/\r?\n/);
+    const signature = top.length <= 2 ? code.slice(0, 200) : `${top[0].slice(0, 200)} ...`;
+    const tokensSig = countTokens(signature);
+    const before = (lines[startLine - 1] ?? "").slice(0, first.startPosition.column).trim();
+    return {
+      id: `${filePath}::${name}:${startLine}`,
+      name,
+      qualifiedName: name,
+      kind: isTest ? "function" : "variable",
+      language,
+      filePath,
+      startLine,
+      endLine,
+      exported: before.startsWith("export"),
+      ...(/^export(?:\s+default)?$/.test(before) ? { exportText: `${before} ` } : {}),
+      docComment,
+      body,
+      skeleton,
+      signature,
+      typeStub: signature,
+      tokensFull,
+      tokensSkeleton: countTokens(skeleton),
+      tokensSig,
+      tokensStub: tokensSig,
+      referencedNames: Array.from(new Set(nodes.flatMap((n) => (hasRules(language) ? usedNames(n, name) : collectReferencedNames(n, name))))),
+    };
+  });
+
+  const constants = new Set(pieces.filter((p) => p.kind === "variable" && /^[A-Za-z_$][\w$]*$/.test(p.name)).map((p) => p.name));
+  for (const name of Object.keys(importBindings)) if (/^[A-Z][A-Z\d_]+$/.test(name)) constants.add(name);
+  if (constants.size > 0) {
+    for (const sym of [...declared, ...pieces]) {
+      const known = new Set(sym.referencedNames);
+      for (const word of new Set(sym.body.match(/[A-Za-z_$][\w$]*/g))) {
+        if (constants.has(word) && word !== sym.name && !known.has(word)) sym.referencedNames.push(word);
+      }
+    }
+  }
+  return pieces;
 }
 
 function extractTsJsSymbols(

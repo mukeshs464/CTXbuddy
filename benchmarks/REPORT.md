@@ -4,7 +4,9 @@
 
 ## Executive Summary
 
-Evaluated **10 realistic coding tasks** across two codebases — a deterministic 12-file polyglot TypeScript/Python microservice fixture (`benchmarks/fixtures`) and the live `COMPILER_FOR_AI` monorepo (`packages/`) — comparing naive full-file agent reads (**Baseline A**) and full-repo context dumps (**Baseline B**) against **`@ctx-compile/compiler`** (Tree-sitter AST + Personalized PageRank 3-tier context packets) paired with **Complexity-Aware Adaptive Routing**.
+Evaluated **10 coding tasks written for this test** across two codebases — a deterministic 12-file polyglot TypeScript/Python microservice fixture (`benchmarks/fixtures`) and the live `COMPILER_FOR_AI` monorepo (`packages/`) — comparing naive full-file agent reads (**Baseline A**) and full-repo context dumps (**Baseline B**) against **`@ctx-compile/compiler`** (Tree-sitter AST + Personalized PageRank 3-tier context packets) paired with **Complexity-Aware Adaptive Routing**.
+
+> **The recall below is not how often CTXbuddy finds the right code in real work.** These tasks were written for this test, and they name the functions or files they need. In real commits it finds far less: see [Does it pick the right code?](COMPARISON.md#does-it-pick-the-right-code).
 
 ### Headline Results @ 2,500-Token Budget
 

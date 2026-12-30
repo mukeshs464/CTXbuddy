@@ -334,6 +334,7 @@ export function details(look: Look, t: Totals, list: readonly Packet[], files: r
           Last packet: {last.task}
         </Text>
       )}
+      {last && last.pieces.length === 0 && last.others.length > 0 && line(`A list of ${last.others.length} files to choose from`, 'the task names no code')}
       {last?.pieces.slice(0, MOST).map(p => line(`${p.name}, ${p.file}:${p.lines}`, [HOW[p.how] ?? p.how, p.why].filter(Boolean).join(', ')))}
       {last && more(last.pieces.length)}
       {files.slice(-MOST).map(o => line(`Claude opened ${o.file}`, HAD[o.had], o.had === 'no'))}

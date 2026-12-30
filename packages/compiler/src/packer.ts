@@ -31,12 +31,22 @@ const LIST_SHARE = 0.12;
 const SAME_FILE = 0.92;
 /** A class up to this size is sent as it is, a longer one as an outline. */
 const SMALL_CLASS = 300;
+export const DEFAULT_TOKEN_BUDGET = 4000;
+/** Code that the caller chose itself may take this much when it set no budget: it would open the files next. */
+const CHOSEN_BUDGET = 8000;
+/** The list to choose from. In 77 real commits, a longer one held little more of the code that changed. */
+const LIST_FILES = 20;
+const LIST_NAMES = 12;
+/** A function named in passing is no start: `DevBuddy` in a request can be the product and not the class. */
+const SURE_SCORE = 0.4;
 /** A symbol without a word of the request needs a link to the matches at least this strong. */
 const MIN_LINK = 0.12;
 
 export interface PackOptions {
   task: string;
-  tokenBudget: number;
+  /** Default: 4000, or up to 8000 for code chosen from a list. */
+  tokenBudget?: number;
+  shortlist?: boolean;
   ranking: Ranking;
   compileTimeMs: number;
   minRelevanceScore?: number;
@@ -55,21 +65,39 @@ const MAX_NAMED = 8;
  * the task, and pages like `GET /api/orders`. A plain word (`read`, `orders`) is not a name.
  */
 function namedSymbols(sorted: SymbolNode[], task: string, focusSymbols: string[] = []): Set<string> {
-  const focus = new Set(focusSymbols.map((s) => s.toLowerCase()));
+  const chosen = chosenSymbols(sorted, focusSymbols);
   const words = new Set(
     (task.match(/[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*/g) ?? []).filter((w) => /[a-z\d][A-Z]|_|\./.test(w))
   );
   const pages = new Set(pagesIn(task));
   const named = sorted.filter(
     (s) =>
-      focus.has(s.id.toLowerCase()) ||
-      focus.has(s.name.toLowerCase()) ||
-      focus.has(s.qualifiedName.toLowerCase()) ||
       words.has(s.name) ||
       words.has(s.qualifiedName) ||
       pages.has(s.name)
   );
-  return new Set(named.slice(0, MAX_NAMED).map((s) => s.id));
+  return new Set([...chosen.symbols, ...named.slice(0, MAX_NAMED)].map((s) => s.id));
+}
+
+/** The symbols meant by `focusSymbols`: an id, a name, `Class.method`, or `src/file.ts:12` from a list. */
+function chosenSymbols(sorted: SymbolNode[], focusSymbols: string[]): { symbols: SymbolNode[]; notFound: string[] } {
+  const symbols = new Set<SymbolNode>();
+  const notFound: string[] = [];
+  for (const asked of focusSymbols) {
+    const want = asked.trim().replace(/\\/g, "/").replace(/^\.\//, "").toLowerCase();
+    const inFile = (s: SymbolNode, file: string) => s.filePath.toLowerCase() === file || s.filePath.toLowerCase().endsWith(`/${file}`);
+    const direct = sorted.filter((s) => s.id.toLowerCase() === want);
+    const at = /^(.+?):(?:.*:)?(\d+)$/.exec(want);
+    const line = at ? Number(at[2]) : 0;
+    // A line that moved since the list was made is still inside the same function most of the time.
+    const byLine = at ? sorted.filter((s) => inFile(s, at[1]) && s.startLine <= line && s.endLine >= line).sort((a, b) => a.endLine - a.startLine - (b.endLine - b.startLine) || b.startLine - a.startLine).slice(0, 1) : [];
+    const [file, name] = want.includes("::") ? [want.split("::")[0], want.split("::")[1].replace(/:\d+$/, "")] : ["", want];
+    const byName = sorted.filter((s) => (!file || inFile(s, file)) && (s.name.toLowerCase() === name || s.qualifiedName.toLowerCase() === name));
+    const found = [direct, byLine, byName].find((l) => l.length > 0) ?? [];
+    if (found.length === 0) notFound.push(asked);
+    for (const s of found.slice(0, MAX_NAMED)) symbols.add(s);
+  }
+  return { symbols: Array.from(symbols), notFound };
 }
 
 function calledBy(graph: CodeGraph, sym: SymbolNode): Set<string> {
@@ -77,6 +105,17 @@ function calledBy(graph: CodeGraph, sym: SymbolNode): Set<string> {
     (e) => (e.kind === "calls" || e.kind === "calls_endpoint") && e.weight >= CERTAIN_LINK
   );
   return new Set(calls.map((e) => e.to));
+}
+
+const sizes = new WeakMap<CodeGraph, number>();
+
+function allTokens(graph: CodeGraph): number {
+  let n = sizes.get(graph);
+  if (n === undefined) {
+    n = Array.from(graph.files.values()).reduce((sum, f) => sum + f.rawTokens, 0);
+    sizes.set(graph, n);
+  }
+  return n;
 }
 
 /** The symbols inside `sym`, without those inside one of them. */
@@ -124,7 +163,7 @@ export function packContext(
   graph: CodeGraph,
   options: PackOptions
 ): CompileResult {
-  const { task, tokenBudget, ranking, compileTimeMs } = options;
+  const { task, ranking, compileTimeMs } = options;
   const minScore = options.minRelevanceScore ?? DEFAULT_MIN_RELEVANCE_SCORE;
   const maxSymbols = options.maxSymbols ?? DEFAULT_MAX_SYMBOLS;
   const maxPerFile = options.maxPerFile ?? DEFAULT_MAX_PER_FILE;
@@ -145,12 +184,20 @@ export function packContext(
 
   const excluded = new Set(options.excludeSymbols ?? []);
   const isExcluded = (s: SymbolNode) => excluded.has(s.id) || excluded.has(s.qualifiedName) || excluded.has(s.name);
+  const { symbols: chosen, notFound } = chosenSymbols(sorted, options.focusSymbols ?? []);
   const named = namedSymbols(sorted, task, options.focusSymbols);
+  if (options.shortlist && chosen.length === 0) {
+    // One named in passing must not decide what is sent.
+    for (const s of sorted) if (named.has(s.id) && scoreOf(s) < SURE_SCORE && !pagesIn(task).includes(s.name)) named.delete(s.id);
+  }
+  const isChoice = Boolean(options.shortlist) && chosen.length > 0;
+  const chosenTokens = chosen.reduce((sum, s) => sum + s.tokensFull + HEADER_TOKENS, PACKET_HEADER_TOKENS + countTokens(task));
+  const tokenBudget = options.tokenBudget ?? (isChoice ? Math.min(CHOSEN_BUDGET, Math.max(DEFAULT_TOKEN_BUDGET, chosenTokens)) : DEFAULT_TOKEN_BUDGET);
   // The function to start from: one the request names, or else the best match.
   const main = sorted.find((s) => named.has(s.id)) ?? (best > 0 ? sorted[0] : undefined);
   const callees = main ? calledBy(graph, main) : new Set<string>();
   const sure = main !== undefined && named.has(main.id);
-  let calleeBudget = tokenBudget * (sure ? CALLEE_SHARE : GUESSED_CALLEE_SHARE);
+  let calleeBudget = tokenBudget * (isChoice ? GUESSED_CALLEE_SHARE : sure ? CALLEE_SHARE : GUESSED_CALLEE_SHARE);
 
   const items: CompiledItem[] = [];
   const selectedIds = new Set<string>();
@@ -202,10 +249,21 @@ export function packContext(
   };
 
   // 1. Where to start, 2. everything else the request names, 3. what the first one calls.
-  if (main) send(main, tokenBudget);
-  for (const sym of sorted) if (named.has(sym.id)) send(sym, tokenBudget);
+  // Without a name to go by, the best match is a guess that is wrong about as often as right. A small
+  // project fits as it is; of a larger one the caller gets a list to choose from.
+  const canChoose = Boolean(options.shortlist) && focusFiles.length === 0 && allTokens(graph) > tokenBudget;
+  const isList = canChoose && !sure;
+  if (isChoice) {
+    // The shortest first, so that one long function does not leave the others without their code.
+    for (const sym of [...chosen].sort((a, b) => a.tokensFull - b.tokensFull)) send(sym, tokenBudget);
+  } else if (!isList) {
+    if (main) send(main, tokenBudget);
+    for (const sym of sorted) if (named.has(sym.id)) send(sym, tokenBudget);
+  }
   for (const sym of sorted) {
-    if (!callees.has(sym.id) || (!sure && scoreOf(sym) < minScore)) continue;
+    if (isList || !callees.has(sym.id) || (!sure && scoreOf(sym) < minScore)) continue;
+    // Who can ask for more needs no first lines of everything that is called.
+    if ((canChoose || isChoice) && calleeBudget <= 0) break;
     const before = usedTokens;
     send(sym, Math.max(calleeBudget, sym.tokensSig));
     calleeBudget -= usedTokens - before;
@@ -218,7 +276,7 @@ export function packContext(
     return scoreOf(sym) >= minScore && (s.words > 0 || s.links >= MIN_LINK || isFocused(sym.filePath));
   };
   const rest = sorted.slice(0, 400).filter((s) => !selectedIds.has(s.id) && fits(s));
-  while (rest.length > 0 && items.length < maxSymbols && usedTokens < tokenBudget - list) {
+  while (!canChoose && !isChoice && rest.length > 0 && items.length < maxSymbols && usedTokens < tokenBudget - list) {
     let at = 0;
     let top = -1;
     rest.forEach((s, i) => {
@@ -231,13 +289,15 @@ export function packContext(
   }
 
   // 5. Where else to look: one short line per file instead of code that may not matter.
-  const otherPlaces = listOtherPlaces(
+  const otherPlaces = isChoice ? [] : listOtherPlaces(
     sorted.filter((s) => !selectedIds.has(s.id) && !isExcluded(s) && !items.some((it) => it.tier === 1 && contains(it, s))),
     ranking,
     scoreOf,
-    tokenBudget - usedTokens
+    tokenBudget - usedTokens,
+    canChoose,
+    isList
   );
-  usedTokens += countTokens(formatOtherPlaces(otherPlaces));
+  usedTokens += countTokens(formatOtherPlaces(otherPlaces, isList));
 
   // Baseline: raw token cost if an agent read all touched files completely
   let rawBaselineTokens = 0;
@@ -293,7 +353,9 @@ export function packContext(
     rawBaselineTokens,
     savingsPercent,
     metrics,
-    otherPlaces
+    otherPlaces,
+    isList,
+    notFound
   );
 
   return {
@@ -306,6 +368,8 @@ export function packContext(
     compileTimeMs,
     items,
     otherPlaces,
+    ...(isList ? { isList } : {}),
+    ...(notFound.length > 0 ? { notFound } : {}),
     formattedPacket,
     metrics,
     activeEdges,
@@ -377,7 +441,7 @@ function whyChosen(
     const sent = new Map(c.items.map((i) => [i.symbolId, i.name]));
     const to = (graph.outgoing.get(sym.id) ?? []).find((e) => e.kind !== "git_cochange" && sent.has(e.to));
     const from = (graph.incoming.get(sym.id) ?? []).find((e) => e.kind !== "git_cochange" && sent.has(e.from));
-    if (from) return `${from.kind === "references_type" ? "type used by" : "called by"} ${sent.get(from.from)}`;
+    if (from) return `${sym.kind === "variable" ? "used by" : from.kind === "references_type" ? "type used by" : "called by"} ${sent.get(from.from)}`;
     if (to) return `${to.kind === "references_type" ? "uses" : "calls"} ${sent.get(to.to)}`;
   }
   if (matches) return matches;
@@ -393,31 +457,38 @@ function listOtherPlaces(
   left: SymbolNode[],
   ranking: Ranking,
   scoreOf: (s: SymbolNode) => number,
-  room: number
+  room: number,
+  isLong: boolean,
+  isList: boolean
 ): OtherPlace[] {
+  const [maxFiles, maxNames] = isLong ? [LIST_FILES, LIST_NAMES] : [MAX_PLACES, NAMES_PER_PLACE];
   const byFile = new Map<string, SymbolNode[]>();
   for (const s of left) {
     const g = ranking.signals.get(s.id)!;
-    if (scoreOf(s) < 0.2 || (g.words === 0 && g.links < MIN_LINK && g.history < 0.5)) continue;
+    if (isLong ? g.words + g.file + g.links + g.history === 0 : scoreOf(s) < 0.2 || (g.words === 0 && g.links < MIN_LINK && g.history < 0.5)) continue;
     const own = byFile.get(s.filePath);
     if (own) {
-      if (own.length < NAMES_PER_PLACE) own.push(s);
-    } else if (byFile.size < MAX_PLACES) byFile.set(s.filePath, [s]);
+      if (own.length < maxNames) own.push(s);
+    } else if (byFile.size < maxFiles) byFile.set(s.filePath, [s]);
   }
   const out: OtherPlace[] = [];
   for (const [filePath, symbols] of byFile) {
     const place = { filePath, symbols: symbols.map((s) => ({ symbolId: s.id, name: s.qualifiedName, line: s.startLine })) };
-    if (countTokens(formatOtherPlaces([...out, place])) > room) break;
+    if (countTokens(formatOtherPlaces([...out, place], isList)) > room) break;
     out.push(place);
   }
   return out;
 }
 
-export function formatOtherPlaces(places: OtherPlace[]): string {
+export function formatOtherPlaces(places: OtherPlace[], isList = false): string {
   if (places.length === 0) return "";
   return [
-    "\n\n// Not sent, but may matter too (expand_symbols gets their code):",
-    ...places.map((p) => `// ${p.filePath}: ${p.symbols.map((s) => `${s.name}:${s.line}`).join(", ")}`),
+    isList
+      ? "\n\n// Likely places, best file first. No code was sent, because the task names none of them. Choose the ones the task is about and call compile_context again with focusSymbols, such as " +
+        `["${places[0].filePath}:${places[0].symbols[0].line}"]. If none fits, search for other words.`
+      : "\n\n// Not sent, but may matter too (expand_symbols gets their code):",
+    // A list is about names, so a method goes without its class; its line says which one it is.
+    ...places.map((p) => `// ${p.filePath}: ${p.symbols.map((s) => `${isList ? s.name.split(/\.(?=[\w$]+$)/).pop() : s.name}:${s.line}`).join(", ")}`),
   ].join("\n");
 }
 
@@ -455,16 +526,19 @@ function formatCompiledPacket(
   rawBaselineTokens: number,
   savingsPercent: number,
   metrics: GraphMetrics,
-  otherPlaces: OtherPlace[]
+  otherPlaces: OtherPlace[],
+  isList: boolean,
+  notFound: string[]
 ): string {
   const header = [
     `# Compiled Context Packet`,
     `- Task: ${task}`,
     `- Budget: ${usedTokens}/${tokenBudget} tokens (whole files: ${rawBaselineTokens}, saved ${savingsPercent}%)`,
-    `- Route: ${routeLine(task, metrics.complexityScore, rawBaselineTokens)}`,
-    "",
-    "",
+    // Without code there is nothing to judge the size of the job by.
+    ...(isList ? [] : [`- Route: ${routeLine(task, metrics.complexityScore, rawBaselineTokens)}`]),
+    ...(notFound.length > 0 ? [`- Not found: ${notFound.join(", ")}`] : []),
+    ...(items.length > 0 ? ["", ""] : []),
   ].join("\n");
 
-  return `${header}${items.map((i) => `${itemHeader(i)}\n${i.content}`).join("\n\n")}${formatOtherPlaces(otherPlaces)}`;
+  return `${header}${items.map((i) => `${itemHeader(i)}\n${i.content}`).join("\n\n")}${formatOtherPlaces(otherPlaces, isList)}`;
 }

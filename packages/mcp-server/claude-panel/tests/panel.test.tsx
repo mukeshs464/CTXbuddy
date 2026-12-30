@@ -49,6 +49,17 @@ test('a packet is read as Claude got it', () => {
   expect(readPacket('Error: no such folder', false)).toBe(null)
 })
 
+test('a list to choose from has places and no code', () => {
+  const p = readPacket(`# Compiled Context Packet
+- Task: the cart is wrong
+- Budget: 90/4000 tokens (whole files: 90, saved 0%)
+
+// Likely places, best file first. No code was sent, because the task names none of them. Choose: ["src/cart.ts:3"].
+// src/cart.ts: addToCart:3, setup code:12`, false)!
+  expect(p.pieces).toEqual([])
+  expect(p.others).toEqual(['src/cart.ts: addToCart, setup code'])
+})
+
 test('a file Claude opens is matched with what was sent', () => {
   const p = [readPacket(TEXT, false)!]
   expect(howMuchWasSent('C:\\shop\\server.js', p).had).toBe('full')

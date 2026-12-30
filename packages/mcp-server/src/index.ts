@@ -54,7 +54,7 @@ function formatExpandedSymbol(sym: SymbolNode): string {
 
 server.tool(
   "compile_context",
-  "Get the code that matters for a task: the most relevant symbols in full, their neighbours as signatures. Call before reading or searching files.",
+  "Get the code that matters for a task. Call before reading or searching files. When the task names the code, you get it in full, with what it calls. Otherwise you get a list of likely places: choose from it and call again with focusSymbols to get those in full.",
   {
     repoPath: z.string().describe("Absolute path to the repository root"),
     task: z.string().describe("Coding task, bug description, or feature prompt"),
@@ -64,7 +64,7 @@ server.tool(
       .min(500)
       .max(64000)
       .optional()
-      .describe("Maximum token budget for the compiled packet (default: 4000)"),
+      .describe("Maximum token budget for the compiled packet (default: 4000, or up to 8000 for what you chose with focusSymbols)"),
     focusFiles: z
       .array(z.string())
       .optional()
@@ -72,7 +72,7 @@ server.tool(
     focusSymbols: z
       .array(z.string())
       .optional()
-      .describe("Optional symbol names to prioritize"),
+      .describe("The symbols you want in full: names, or places from the list such as src/cart.ts:12. Take every one the task may touch in one call"),
     exclude: z
       .array(z.string())
       .optional()
@@ -102,11 +102,12 @@ server.tool(
       focusFiles,
       focusSymbols,
       excludeSymbols: exclude,
+      shortlist: true,
     });
 
     const capped = capFormattedPacket(
       result,
-      maxChars ?? defaultMaxChars(tokenBudget)
+      maxChars ?? defaultMaxChars(result.tokenBudget)
     );
 
     return {
