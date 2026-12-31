@@ -147,26 +147,54 @@ Measured on 2026-12-24. Three real past fixes from DevBuddy (Java, 299 to 608 fi
 
 ## Does it pick the right code?
 
-Measured on 2026-12-31 with real commits instead of tasks written for the test. CTXbuddy gets a commit's message and the code from before it. The commit then shows which lines had to change, and counted is how many of these places the answers showed. "Before" is the version of 2026-12-30, which always sent its best guesses as code.
+Measured on 2026-12-31 with real commits instead of tasks written for the test. CTXbuddy gets a request and the code from before the commit. The commit then shows which lines had to change, and counted is how many of these places the answers showed. "Before" is the version of 2026-12-30, which always sent its best guesses as code.
+
+**With requests as a user writes them.** 60 DevBuddy commits (738 changed places) that were not used for tuning. Claude Opus 5.6 rewrote each commit message as one or two plain sentences without names from the code. A second Claude, which saw only these sentences, suggested the `hints`. Two more chose from the lists, seeing only the request and the list.
+
+| | Before | Now |
+|---|---:|---:|
+| Changed places named in the first answer | 32% | **55%** (44% without `hints`) |
+| Visible after the best possible choice | 23% | **46%** |
+| Visible after a real Claude chose | not measured | **34%** |
+| Tokens of both answers | 6,602 with the best choice | 5,562 with the real choice |
+
+- **It is far from always right.** After two calls, two of three places that had to change are still not visible, so Claude still has to search. Of the files Claude chose, 96 of 260 were changed by the commit.
+- **What `hints` add:** 11 points on these commits and 2 points on 60 others that were used for tuning; 23 commits got better and 6 worse. In 95 of 100 such measurements, the gain over all 120 is between 3 and 12 points.
+
+**With commit messages as requests**, which name more of the code than users do, and without `hints`:
 
 | | DevBuddy, 60 commits not used for tuning | DevBuddy, 60 commits used for tuning | CTXbuddy, 17 commits |
 |---|---:|---:|---:|
 | Changed places visible in the first answer: before, now | 10%, 0% | 14%, 3% | 26%, 6% |
 | Named in the first answer: before, now | 42%, **54%** | 43%, **76%** | 56%, **65%** |
-| Visible after choosing, at most: before, now | 33%, **46%** | 35%, **62%** | 47%, **57%** |
+| Visible after the best possible choice: before, now | 33%, **46%** | 35%, **62%** | 47%, **57%** |
 | Tokens of both answers: before, now | 7,071, **4,850** | 7,267, **6,310** | 7,568, **5,425** |
 
-- **It is far from always right.** On the commits in the first column, about half of the places that had to change were not even named, so Claude still has to search.
-- **"After choosing" is a limit, not a result.** No AI was involved: the test always chooses the right ones from what the first answer named. How well Claude chooses has not been measured. With one wrong choice for each right one, the first column was 26% before and 45% now.
 - **The first answer now mostly holds no code** (57 of 60 in the first column were only a list), so Claude needs a second call. The guesses it replaces showed 10% of the places, for about 3,900 tokens.
 - The length of the list was chosen earlier with commits of all three columns, so the first column is not completely unseen.
-- A commit message is not a request: some name the code, others say little about it. A second correct way to make the change counts as a miss.
+- A second correct way to make the change counts as a miss.
 
-Repeat it on any project; the project itself is only read:
+Repeat it on any project; the project itself is only read. `--list` and `--tasks` replace the commit messages with your own requests and hints:
 
 ```bash
 node benchmarks/commits.mjs <project folder> --count 60
 ```
+
+### Does the better picking help Claude finish a task?
+
+Not measurably so far. On 2026-12-31 three real past bugs of DevBuddy were each fixed by two agents of the same model (Claude Opus 5.6), one with the version before and one with the new one. Tests that the agents never saw decided.
+
+| Task | Did what was asked: before / now | Requests to the model | Tokens, as reported for the agent |
+|---|---|---:|---:|
+| A count of calls taken for a number of users | yes / yes | 10, 10 | 127,204, 123,462 |
+| A held-back redirect counted as an opened page | yes / yes | 8, 14 | 131,734, 139,435 |
+| Page names and measured counts read wrongly | yes / yes | 8, 9 | 139,783, 136,701 |
+
+- **No difference in the results, and none in tokens:** 398,721 before and 399,598 now. Most of it is the fixed start-up text of an agent, not code.
+- In the second task, the new version's agent waited long for its turn to run tests. That explains at least some of its extra requests.
+- Two checks of the hidden tests were not counted, because the request did not ask for them: how a row of numbers is written (first task) and an internal label (third task). Both versions failed them in the same way.
+- **Why better picking did not show:** in the third task the version before sent only code that had nothing to do with it, and the new one listed the right files. But the other agent found them with one search. And in two of three tasks the agent with the new version did not even read the code it had chosen: it opened the whole files, because it was going to change them.
+- Three tasks in one project are few. In a larger project, or where the right words are hard to guess, a search may cost more; that is not measured.
 
 ## Not compared
 

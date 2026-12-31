@@ -12,6 +12,9 @@ import type { SymbolNode } from "./types.js";
 /** Found on the first half of 102 real commits and checked on the other half. */
 export const WEIGHTS = { words: 1, file: 1, links: 0.5, history: 0.5 };
 
+/** A word that the caller expects in the code counts less than one that the request uses itself. */
+const HINT = 0.6;
+
 const FIELD = { name: 3, owner: 1.5, fileName: 1.5, folder: 0.4, doc: 1.2, body: 1 };
 const K1 = 1.2;
 const B = 0.6;
@@ -203,10 +206,18 @@ function fromHistory(graph: CodeGraph, query: string[], weights: Map<string, num
   return scaled(files);
 }
 
-export function rankSymbols(graph: CodeGraph, task: string, commits: PastCommit[] = []): Ranking {
+export function rankSymbols(graph: CodeGraph, task: string, commits: PastCommit[] = [], hints: string[] = []): Ranking {
   const asked = queryWords(task);
-  const query = Array.from(asked.keys());
   const weights = weightsOf(task);
+  for (const hint of hints) {
+    const words = queryWords(hint);
+    for (const [w, written] of words) {
+      if (asked.has(w)) continue;
+      asked.set(w, written);
+      weights.set(w, HINT / words.size);
+    }
+  }
+  const query = Array.from(asked.keys());
   const wantsTests = aboutTests(task);
   const damp = (file: string) => (!wantsTests && isTest(file) ? 0.35 : 1);
 

@@ -16,7 +16,7 @@ const AGENT_MARK = "<!-- written by ctx-compile setup -->";
 /** Loaded into every request, so it stays short. */
 const CLAUDE_MD_BLOCK = `${START}
 ## Token rules (CTXbuddy)
-- Before reading or searching code, call \`compile_context\` with the task, and \`exclude\` symbols this chat already shows. If it answers with a list of places, call it again with every one the task may touch in \`focusSymbols\`. One more symbol: \`expand_symbols\`. A file's shape: \`file_outline\`. Where it is: \`find_symbol\`. Who uses it: \`find_references\`.
+- Before reading or searching code, call \`compile_context\` with the task, \`hints\` (4 to 8 words you expect in the names of the code), and \`exclude\` symbols this chat already shows. If it answers with a list of places, call it again with every one the task may touch in \`focusSymbols\`. One more symbol: \`expand_symbols\`. A file's shape: \`file_outline\`. Where it is: \`find_symbol\`. Who uses it: \`find_references\`.
 - A packet is a start, not a limit: read any file it leaves out, and a function in full before you change it.
 - Change a whole function with \`edit_symbol\`, rename with \`rename_symbol\`.
 - Slow app: \`diagnose\`, fix on a branch, commit, \`prove_fix\`. "Can it handle N users?": \`sustain\`, and repeat its answer as it is.

@@ -108,3 +108,20 @@ test("many or long chosen functions get a larger budget, up to a limit", async (
     assert.equal((await c.compile(dir, { task: "cart reports", shortlist: true, focusSymbols, tokenBudget: 1000 })).tokenBudget, 1000);
   });
 });
+
+test("words that the caller expects in the code find what the task does not name", async () => {
+  await withRepo(
+    {
+      "src/rank.ts": "export function scoreSymbols(all: string[]) {\n  return all.sort();\n}\n",
+      "src/mail.ts": "export function sendMail(to: string) {\n  return to;\n}\n",
+      "src/cart.ts": "export function addItem(id: string) {\n  return id;\n}\n",
+    },
+    async (dir, c) => {
+      await c.indexRepo(dir);
+      const best = async (task: string, hints?: string[]) => (await c.compile(dir, { task, hints, tokenBudget: 500 })).items[0]?.name;
+      assert.equal(await best("it takes the wrong ones", ["rank", "score"]), "scoreSymbols");
+      // The request's own words stay stronger than a guess.
+      assert.equal(await best("the mail is not sent", ["cart"]), "sendMail");
+    }
+  );
+});

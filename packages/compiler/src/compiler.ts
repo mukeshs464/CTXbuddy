@@ -246,7 +246,7 @@ export class ContextCompiler {
     const start = performance.now();
     await this.indexRepo(repoRoot);
 
-    const ranking = rankSymbols(this.graph, request.task, this.gitCoChangesCache?.commits);
+    const ranking = rankSymbols(this.graph, request.task, this.gitCoChangesCache?.commits, request.hints);
     const compileTimeMs = Math.round(performance.now() - start);
 
     return packContext(this.graph, {

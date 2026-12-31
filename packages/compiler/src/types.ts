@@ -95,6 +95,8 @@ export interface GraphEdge {
 
 export interface CompileRequest {
   task: string;
+  /** Words or names that the caller expects in the code, which the task itself does not use. */
+  hints?: string[];
   tokenBudget?: number;
   focusFiles?: string[];
   focusSymbols?: string[];

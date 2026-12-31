@@ -10,6 +10,9 @@
  * Works on a clone in the temp folder; the repo itself is only read. No AI is involved, so the second
  * step ("after choosing") assumes the best possible choice from what the first answer named. It is a
  * limit, not a result. `--wrong 1` adds one wrong choice for every right one.
+ *
+ * `--list <file>` writes the commit messages and stops. `--tasks <file>` reads them back, with another
+ * text for some, or `hints`: {"<commit>": {"task": "...", "hints": ["..."]}}.
  */
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -71,11 +74,18 @@ const rows = [];
 try {
   execFileSync("git", ["clone", "-q", "--no-hardlinks", "-c", "core.autocrlf=false", path.resolve(repo), clone]);
   const commits = pickCommits(+option("count", 60), +option("skip", 0));
+  if (option("list")) {
+    fs.writeFileSync(option("list"), JSON.stringify(Object.fromEntries(commits.map((c) => [c.hash, { task: c.task }])), null, 1));
+    commits.length = 0;
+  }
+  const given = option("tasks") ? JSON.parse(fs.readFileSync(option("tasks"), "utf8")) : {};
   const compiler = new ContextCompiler();
   for (const c of commits) {
+    const task = given[c.hash]?.task ?? c.task;
+    const hints = given[c.hash]?.hints;
     git("checkout", "-q", "-f", `${c.hash}^`);
     if (compiler.gitCoChangesCache) compiler.gitCoChangesCache.fetchedAt = 0; // read the history again
-    const answer = await compiler.compile(clone, { task: c.task, tokenBudget: 4000, shortlist: true });
+    const answer = await compiler.compile(clone, { task, hints, tokenBudget: 4000, shortlist: true });
     const sources = new Map(c.files.map((f) => [f, fs.readFileSync(path.join(clone, f), "utf8").split(/\r?\n/)]));
     const seen = c.places.filter((p) => visible(answer.items, p, sources.get(p.file)));
 
@@ -92,7 +102,7 @@ try {
       inNamed++;
     }
     const wrong = [...named].filter((id) => !want.has(id)).slice(0, want.size * +option("wrong", 0));
-    const again = want.size > 0 ? await compiler.compile(clone, { task: c.task, focusSymbols: [...want, ...wrong], shortlist: true }) : null;
+    const again = want.size > 0 ? await compiler.compile(clone, { task, focusSymbols: [...want, ...wrong], shortlist: true }) : null;
     const chosen = c.places.filter((p) => seen.includes(p) || (again && visible(again.items, p, sources.get(p.file))));
 
     const sentFiles = new Set(answer.items.map((i) => i.filePath));

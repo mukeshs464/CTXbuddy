@@ -172,7 +172,7 @@ Test files count for a third unless the request is about a failing test. Code in
 
 A large class comes as an outline: its fields, and the first line of each method with its line numbers. Callers that cannot choose, such as the pull request check, get the best matches as code.
 
-How often this finds the right code in real commits, and how often not: [benchmarks/COMPARISON.md](benchmarks/COMPARISON.md#does-it-pick-the-right-code).
+Claude can also give `hints`: words it expects in the names of the code and that the request does not use. For "it picks the wrong code" these could be `rank`, `score` and `select`. How often this finds the right code in real commits, and how often not: [benchmarks/COMPARISON.md](benchmarks/COMPARISON.md#does-it-pick-the-right-code).
 
 Each piece says why it is there (`named in the request`, `called by findOrders`, `matches order, total`). A packet is a start and not a limit: the rules that `setup` writes tell Claude to read any file it leaves out, and to read a function in full before changing it.
 

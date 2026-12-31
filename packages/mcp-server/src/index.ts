@@ -58,6 +58,11 @@ server.tool(
   {
     repoPath: z.string().describe("Absolute path to the repository root"),
     task: z.string().describe("Coding task, bug description, or feature prompt"),
+    hints: z
+      .array(z.string())
+      .max(12)
+      .optional()
+      .describe("4 to 8 words you expect in the names of the code to change and that the task does not use. For \"picks the wrong code\": rank, score, select"),
     tokenBudget: z
       .number()
       .int()
@@ -90,6 +95,7 @@ server.tool(
   async ({
     repoPath,
     task,
+    hints,
     tokenBudget,
     focusFiles,
     focusSymbols,
@@ -98,6 +104,7 @@ server.tool(
   }) => {
     const result = await compiler.compile(repoPath, {
       task,
+      hints,
       tokenBudget,
       focusFiles,
       focusSymbols,
