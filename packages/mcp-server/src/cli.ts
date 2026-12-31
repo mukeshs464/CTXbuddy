@@ -435,6 +435,12 @@ async function main(): Promise<void> {
     return;
   }
 
+  if (argv[0] === "team") {
+    const { teamCommand } = await import("./team.js");
+    await teamCommand(argv.slice(1));
+    return;
+  }
+
   if (argv[0] === "audit") {
     await handleAuditCommand(argv.slice(1));
     return;
@@ -480,6 +486,8 @@ async function main(): Promise<void> {
         "  ctx-compile dashboard [project folder] [--no-open]",
         "  ctx-compile report [--repo <path>] [--days 7] [--by day|week|month|window] [--json]",
         "  ctx-compile audit [project folder] [--days 30] [--json]",
+        "  ctx-compile team export [file] [--name <your name>]   (sums by week, no chats)",
+        "  ctx-compile team <folder with everyone's files> [--json]",
         '  ctx-compile prove [project folder] (--task "<task>" | --commit <commit with tests>) --check "<command>" [--runs 3] [--slim] [--yes]',
         "  ctx-compile slim [project folder] [--more] [--keep <names>] [--apply | --undo]",
         "  ctx-compile run -- <test, build or lint command>",

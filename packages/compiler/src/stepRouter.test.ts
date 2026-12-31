@@ -39,3 +39,12 @@ test("a failure raises effort first, then the model, and stops at the top", () =
   assert.equal(at(9).agent, "ctx-expert");
   assert.equal(routeStep({ task: "run the tests", failures: 1 }).agent, "ctx-builder-high");
 });
+
+test("a small job leaves a long chat, but a tiny edit does not", () => {
+  const job = { task: "add a discount to the cart total", complexity: 0.1, codeTokens: 900 };
+  assert.equal(routeStep(job).agent, null);
+  assert.equal(routeStep({ ...job, chatTokens: 60_000 }).agent, null);
+  assert.equal(routeStep({ ...job, chatTokens: 260_000 }).agent, "ctx-builder");
+  assert.match(routeStep({ ...job, chatTokens: 260_000 }).reason, /this chat is long/);
+  assert.equal(routeStep({ ...job, task: "fix a typo in the cart title", chatTokens: 260_000 }).agent, null);
+});

@@ -1,5 +1,6 @@
 import { createRequire } from "node:module";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import Parser from "web-tree-sitter";
 import { bodyNode, findDeclarations, findImports, GRAMMAR_FILES, HASH_COMMENTS, hasRules, usedNames } from "./languages.js";
 import { countTokens } from "./tokenizer.js";
@@ -16,6 +17,12 @@ import type {
 } from "./types.js";
 
 const require = createRequire(import.meta.url);
+
+/** The plugin has no node_modules; its grammars are next to its code. */
+const grammarDir = (): string =>
+  process.env.CTXBUDDY_PLUGIN === "1"
+    ? fileURLToPath(new URL("../../grammars/", import.meta.url))
+    : path.join(path.dirname(require.resolve("tree-sitter-wasms/package.json")), "out");
 
 type SyntaxNode = Parser.SyntaxNode;
 
@@ -45,10 +52,7 @@ export class AstParser {
     const cached = this.languages.get(lang);
     if (cached) return cached;
 
-    const wasmsPkgDir = path.dirname(
-      require.resolve("tree-sitter-wasms/package.json")
-    );
-    const wasmPath = path.join(wasmsPkgDir, "out", GRAMMAR_FILES[lang]);
+    const wasmPath = path.join(grammarDir(), GRAMMAR_FILES[lang]);
     const loaded = await Parser.Language.load(wasmPath);
     this.languages.set(lang, loaded);
     return loaded;
@@ -280,6 +284,22 @@ function getLeadingDocComment(lines: string[], startRow: number, hash = true): s
 const USES_NAME =
   /^(?:type_annotation|jsx_opening_element|jsx_self_closing_element|extends_clause|class_heritage|arguments|argument_list)$/;
 
+/** A call, as the grammars of our languages name it. */
+const CALL =
+  /^(?:call_expression|call|method_invocation|invocation_expression|(?:function|member|nullsafe_member|scoped)_call_expression|object_creation_expression)$/;
+const PLAIN_NAME = /^(?:(?:simple_|field_|property_|private_property_|type_)?identifier|name|constant)$/;
+/** `a.b`, `a::b`, `a->b`, `b<T>`: the last name in it is the one that is called. */
+const LONGER_NAME =
+  /^(?:member_expression|attribute|selector_expression|field_expression|scoped_identifier|qualified_identifier|qualified_name|member_access_expression|navigation_expression|navigation_suffix|generic_function|generic_name|template_function|template_method|additive_expression)$/;
+
+function calledName(callee: SyntaxNode | null | undefined): string | undefined {
+  if (!callee) return undefined;
+  if (PLAIN_NAME.test(callee.type)) return callee.text;
+  if (!LONGER_NAME.test(callee.type)) return undefined;
+  const parts = callee.namedChildren.filter((c) => !/type_argument|template_argument/.test(c.type));
+  return calledName(parts[parts.length - 1]);
+}
+
 function collectReferencedNames(node: SyntaxNode, selfName: string): string[] {
   const refs = new Set<string>();
   const skip = new Set([
@@ -308,20 +328,11 @@ function collectReferencedNames(node: SyntaxNode, selfName: string): string[] {
   ]);
 
   function walk(n: SyntaxNode): void {
-    if (n.type === "call_expression") {
-      const fn = n.childForFieldName("function");
-      if (fn) {
-        if (fn.type === "identifier") {
-          refs.add(fn.text);
-        } else if (fn.type === "member_expression" || fn.type === "attribute") {
-          const prop =
-            fn.childForFieldName("property") ?? fn.childForFieldName("attribute");
-          if (prop) refs.add(prop.text);
-        }
-      }
-    } else if (n.type === "method_invocation") {
-      const called = n.childForFieldName("name");
-      if (called) refs.add(called.text);
+    if (CALL.test(n.type)) {
+      const called = calledName(
+        n.childForFieldName("function") ?? n.childForFieldName("name") ?? n.childForFieldName("method") ?? n.childForFieldName("type") ?? n.namedChildren[0]
+      );
+      if (called) refs.add(called);
     } else if (n.type === "new_expression") {
       const ctor = n.childForFieldName("constructor");
       if (ctor?.type === "identifier") {

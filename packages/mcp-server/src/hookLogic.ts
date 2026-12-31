@@ -1,7 +1,9 @@
 // This starts before and after every command, so each event loads only its own code.
+import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { agentName, IS_PLUGIN, RULES, RULES_START } from "./rules.js";
 
 export interface HookInput {
   hook_event_name?: string;
@@ -11,6 +13,8 @@ export interface HookInput {
   tool_input?: Record<string, unknown>;
   tool_response?: unknown;
   session_id?: string;
+  /** The log of this chat. */
+  transcript_path?: string;
   /** Only inside a helper agent. */
   agent_id?: string;
   /** Why the chat started: startup, resume, clear, compact or fork. */
@@ -39,7 +43,30 @@ export async function buildIndex(repo: string): Promise<void> {
   await new ContextCompiler({ diskCache: true }).indexRepo(repo);
 }
 
-async function promptHint(prompt: string, cwd: string): Promise<string | null> {
+/** What the last request of a chat sent; 0 when its log does not say. */
+export async function chatSize(log?: string): Promise<number> {
+  const file = log ? await fs.open(log).catch(() => null) : null;
+  if (!file) return 0;
+  try {
+    const { size } = await file.stat();
+    const { buffer, bytesRead } = await file.read({ buffer: Buffer.alloc(Math.min(size, 300_000)), position: Math.max(0, size - 300_000) });
+    for (const line of buffer.toString("utf-8", 0, bytesRead).split("\n").reverse()) {
+      if (!line.includes('"usage"')) continue;
+      try {
+        const { isSidechain, message } = JSON.parse(line);
+        const u = message?.usage;
+        if (u && !isSidechain && message.model !== "<synthetic>") return (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0);
+      } catch {
+        // the first line of the part we read is cut
+      }
+    }
+    return 0;
+  } finally {
+    await file.close();
+  }
+}
+
+async function promptHint(prompt: string, cwd: string, log?: string): Promise<string | null> {
   if (/^\s*[/!#<]/.test(prompt) || prompt.trim().split(/\s+/).length < 4) return null;
   if (DIRECT_ORDER.test(prompt)) return null;
   const { ContextCompiler, hasDiskIndex, queryWords } = await import("@ctx-compile/compiler");
@@ -68,9 +95,10 @@ async function promptHint(prompt: string, cwd: string): Promise<string | null> {
     task: prompt,
     complexity: result.metrics.complexityScore,
     codeTokens: result.rawBaselineTokens,
+    chatTokens: await chatSize(log),
   });
   const where = route.agent
-    ? `${route.tier === "mid" ? "this chat's" : route.tier} model${route.effort === "medium" ? "" : `, ${route.effort} effort`} (subagent ${route.agent})`
+    ? `${route.tier === "mid" ? "this chat's" : route.tier} model${route.effort === "medium" ? "" : `, ${route.effort} effort`} (subagent ${agentName(route.agent)}${/long/.test(route.reason) ? "; this chat is long, so tell it all it must know" : ""})`
     : "small job, stay in this chat";
   return [
     `CTXbuddy: ${route.step} step -> ${where}.`,
@@ -79,12 +107,18 @@ async function promptHint(prompt: string, cwd: string): Promise<string | null> {
   ].join("\n");
 }
 
+const textOf = (file: string) => fs.readFile(file, "utf-8").catch(() => "");
+
+/** `ctx-compile setup` gave this project hooks of its own, which do the same as the plugin's. */
+const hasOwnHooks = async (cwd: string) => /mcp-server[\\/]+dist[\\/]+hook\.js/.test(await textOf(path.join(cwd, ".claude", "settings.local.json")));
+
 export async function handleHook(input: HookInput): Promise<HookOutput> {
   const event = input.hook_event_name;
   const cwd = input.cwd ?? process.cwd();
+  if (IS_PLUGIN && (await hasOwnHooks(cwd))) return null;
 
   if (event === "UserPromptSubmit") {
-    const hint = await promptHint(input.prompt ?? "", cwd);
+    const hint = await promptHint(input.prompt ?? "", cwd, input.transcript_path);
     return hint
       ? { hookSpecificOutput: { hookEventName: event, additionalContext: hint } }
       : null;
@@ -95,7 +129,9 @@ export async function handleHook(input: HookInput): Promise<HookOutput> {
       const { forgetChat } = await import("./chatMemory.js");
       await forgetChat(input.session_id);
     }
-    return null;
+    // After a resume they are still in the chat.
+    if (!IS_PLUGIN || input.source === "resume" || (await textOf(path.join(cwd, "CLAUDE.md"))).includes(RULES_START)) return null;
+    return { hookSpecificOutput: { hookEventName: event, additionalContext: RULES } };
   }
 
   if (event === "PostToolUse") return afterTool(input, cwd);

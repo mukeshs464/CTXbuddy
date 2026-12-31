@@ -43,11 +43,12 @@ function connector(name, message) {
 }
 
 async function measure(agent, slim) {
-  const [project, home] = ["project", "home"].map((d) => path.join(work, `${agent}-${slim}`, d));
+  const [project, home] = ["project", "home"].map((d) => path.join(work, `${agent.replace(":", "-")}-${slim}`, d));
   fs.mkdirSync(project, { recursive: true });
   fs.mkdirSync(path.join(home, ".claude"), { recursive: true });
   fs.writeFileSync(path.join(project, "a.js"), "function a() { return 1; }\n");
-  execFileSync(process.execPath, [path.join(REPO, "packages/mcp-server/dist/cli.js"), "setup", project, "--no-panel", "--no-statusline"], { stdio: "ignore" });
+  const plugin = agent.startsWith("ctxbuddy:");
+  if (!plugin) execFileSync(process.execPath, [path.join(REPO, "packages/mcp-server/dist/cli.js"), "setup", project, "--no-statusline"], { stdio: "ignore" });
   if (slim) await switchOff(project, CONNECTORS.map((name) => ({ id: `server:${name}`, kind: "connector", name, tokens: 0, tools: 20 })), home);
 
   let chat;
@@ -82,7 +83,7 @@ async function measure(agent, slim) {
     res.setHeader("content-type", "application/json");
     res.end(JSON.stringify({ jsonrpc: "2.0", id: message.id, result: connector(req.url.slice(1), message) }));
   });
-  const config = path.join(work, `${agent}-${slim}.json`);
+  const config = path.join(work, `${agent.replace(":", "-")}-${slim}.json`);
   fs.writeFileSync(config, JSON.stringify({ mcpServers: Object.fromEntries(CONNECTORS.map((n) => [n, { type: "http", url: `${web.url}/${n}` }])) }));
   const keep = ["SYSTEMROOT", "SystemRoot", "PATH", "PATHEXT", "TEMP", "TMP", "APPDATA", "LOCALAPPDATA", "ComSpec", "CLAUDE_CODE_GIT_BASH_PATH"];
   const env = {
@@ -90,7 +91,7 @@ async function measure(agent, slim) {
     HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: path.join(home, ".claude"), CTX_COMPILE_HOME: path.join(home, "ctx"),
     ANTHROPIC_BASE_URL: api.url, ANTHROPIC_API_KEY: "not-a-real-key", ENABLE_TOOL_SEARCH: "true", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
   };
-  const args = ["-p", "Start the helper.", "--model", "claude-opus-5-6", "--mcp-config", config, "--allowedTools", "Bash", "Agent", "--settings", '{"enableAllProjectMcpServers":true}'];
+  const args = [...(plugin ? ["--plugin-dir", path.join(REPO, "plugin")] : []), "-p", "Start the helper.", "--model", "claude-opus-5-6", "--mcp-config", config, "--allowedTools", "Bash", "Agent", "--settings", '{"enableAllProjectMcpServers":true}'];
   const out = await new Promise((resolve) => {
     const p = spawn(claude, args, { cwd: project, env, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
     let text = "";
@@ -102,13 +103,14 @@ async function measure(agent, slim) {
   api.close();
   web.close();
   if (helper.length < 2) throw new Error(`${agent}: the helper sent ${helper.length} requests\n${out.slice(0, 600)}`);
+  if (process.argv.includes("--show")) console.error(agent, { chat, helper });
   return { chat, first: helper[0], second: helper[1] };
 }
 
 try {
   console.log("| Helper | Its first request | Its second request |\n|---|---:|---:|");
   const n = (v) => v.toLocaleString("en-US");
-  for (const [agent, slim, name] of [["general-purpose", false, "Claude Code's own helper"], ["ctx-builder", false, "`ctx-builder`"], ["ctx-builder", true, "`ctx-builder`, unused connectors switched off with `slim`"]]) {
+  for (const [agent, slim, name] of [["general-purpose", false, "Claude Code's own helper"], ["ctx-builder", false, "`ctx-builder`"], ["ctx-builder", true, "`ctx-builder`, unused connectors switched off with `slim`"], ["ctxbuddy:ctx-builder", false, "`ctx-builder` of the plugin"]]) {
     const r = await measure(agent, slim);
     console.log(`| ${name} | ${n(r.first)} | ${n(r.second)} |`);
   }

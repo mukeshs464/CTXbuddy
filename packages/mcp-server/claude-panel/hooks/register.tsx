@@ -29,6 +29,9 @@ const totals = atom({ plugin: 'ctx-panel', key: 'totals' } as const, NOTHING, { 
 const now = atom({ plugin: 'ctx-panel', key: 'now' } as const, 0)
 const isOpen = atom({ plugin: 'ctx-panel', key: 'isOpen' } as const, false)
 
+/** The helpers with a short list of tools; the plugin's have its name in front. */
+const OUR_HELPERS = /^(?:ctxbuddy:)?ctx-(?:scout|builder|builder-high|expert)$/
+
 /** The log of shortened outputs is read from its end. */
 const LOG_BYTES = 1_000_000
 /** In a long answer the card is counted again after a tool call, but not more often than this. */
@@ -119,6 +122,14 @@ export const register: Register = on => {
     await update($, isOpen, open => !open)
 
     return { text: (await read($, isOpen)) ? 'The details are open above the message box.' : 'The details are closed.' }
+  })
+
+  // Sent again with every request of a helper, and these helpers have no connector to use it with.
+  on('prompt.attachment', { type: 'mcp_instructions_delta' }, async ($, e, next) => {
+    if (!e.agentId) return next(e)
+    const helpers = await $.agent.list().catch(() => [])
+
+    return OUR_HELPERS.test(helpers.find(a => a.id === e.agentId)?.type ?? '') ? { text: null } : next(e)
   })
 
   on('tool.call', { tool: /__compile_context$/ }, async ($, e, next) => {

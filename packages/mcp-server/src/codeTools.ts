@@ -1,5 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import path from "node:path";
+import { agentName } from "./rules.js";
 import { changeCode, routeStep, type ContextCompiler, type SymbolNode } from "@ctx-compile/compiler";
 import { z } from "zod";
 
@@ -201,7 +202,8 @@ export function registerCodeTools(server: McpServer, compiler: ContextCompiler):
       const packet = await compiler.compile(repoPath, { task, tokenBudget: 2000 });
       const complexity = packet.items.length > 0 ? packet.metrics.complexityScore : 0;
       const codeTokens = packet.rawBaselineTokens;
-      return text(JSON.stringify(routeStep({ task, step, failures, complexity, codeTokens })));
+      const route = routeStep({ task, step, failures, complexity, codeTokens });
+      return text(JSON.stringify({ ...route, agent: route.agent && agentName(route.agent) }));
     }
   );
 }

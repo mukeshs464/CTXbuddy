@@ -8,6 +8,7 @@
   ],
   "scripts": {
     "build": "npm run build -w @ctx-compile/contract && npm run build -w @ctx-compile/compiler && npm run build -w @ctx-compile/mcp-server && npm run build -w @ctx-compile/router && npm run build -w @ctx-compile/pr-bot",
+    "build:plugin": "node scripts/build-plugin.mjs",
     "build:all": "npm run build && npm run build --prefix apps/web",
     "dev": "node scripts/dev.mjs",
     "test": "npm run test --workspaces --if-present",

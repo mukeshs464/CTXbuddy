@@ -13,6 +13,8 @@ export interface StepRequest {
   codeTokens?: number;
   /** How many times this same step has already failed (tests, syntax check, wrong answer). */
   failures?: number;
+  /** What the current chat sends with each request, when known. */
+  chatTokens?: number;
 }
 
 export interface StepRoute {
@@ -59,6 +61,12 @@ const TRIVIAL_COMPLEXITY = 0.15;
  * only pays off for work much larger than reading this much code.
  */
 export const SMALL_JOB_TOKENS = 6000;
+/**
+ * From this size on, a small job costs less in a helper. At list prices a cached token costs 1/20 and
+ * a newly stored one 5/4: six requests cost 0.3 of the chat's size there, against about 36,000 for a
+ * helper that starts with 20,000 tokens. Those are equal at 120,000; the rest is for the briefing.
+ */
+export const LARGE_CHAT_TOKENS = 150_000;
 
 export function classifyStep(task: string): StepKind {
   return STEP_PATTERNS.find(([, re]) => re.test(task))?.[0] ?? "write";
@@ -105,9 +113,10 @@ export function routeStep(request: StepRequest): StepRoute {
   const rung = RUNGS[Math.min(RUNGS.length - 1, start + climbs)];
 
   // A subagent starts cold, so a step on little code is cheaper in the current chat.
+  const largeChat = (request.chatTokens ?? 0) >= LARGE_CHAT_TOKENS;
   const small =
-    (request.codeTokens !== undefined && request.codeTokens < SMALL_JOB_TOKENS) ||
-    (request.complexity !== undefined && request.complexity < TRIVIAL_COMPLEXITY) ||
+    (!largeChat && request.codeTokens !== undefined && request.codeTokens < SMALL_JOB_TOKENS) ||
+    (!largeChat && request.complexity !== undefined && request.complexity < TRIVIAL_COMPLEXITY) ||
     (step === "write" && isSmallEdit(task));
   return {
     step,
@@ -119,6 +128,8 @@ export function routeStep(request: StepRequest): StepRoute {
         ? `${why}; moved up after ${failures} failure(s)`
         : small && failures === 0
           ? `${why}; small job, so starting a subagent would cost more than it saves`
-          : why,
+          : largeChat
+            ? `${why}; this chat is long, and a helper does not send it again with every step`
+            : why,
   };
 }

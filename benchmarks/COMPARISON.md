@@ -73,11 +73,12 @@ So the tool names go in both cases. In the first case the connector's instructio
 
 | Helper | Its first request | Its second request |
 |---|---:|---:|
-| Claude Code's own (`general-purpose`) | 11,128 | 15,076 |
-| `ctx-builder` | 5,568 | 8,724 |
-| `ctx-builder`, unused connectors switched off with `slim` | 5,568 | 5,649 |
+| Claude Code's own (`general-purpose`) | 11,126 | 15,072 |
+| `ctx-builder` | 5,566 | 8,722 |
+| `ctx-builder`, unused connectors switched off with `slim` | 5,566 | 5,649 |
+| `ctx-builder` of the plugin, nothing switched off | 5,222 | 5,303 |
 
-A connector's instructions still reach `ctx-builder` with its second request; only `slim` takes them out.
+A connector's instructions still reach `ctx-builder` with its second request, although it has no tool of that connector. The plugin leaves them out for its own helpers; without the plugin or the card, only `slim` does.
 
 ### Cursor and Claude Code themselves
 
@@ -224,6 +225,23 @@ Yes, in this test. On 2026-12-31 the same three past bugs were fixed again by Cl
 - The chat that starts the helper has a cost of its own, which is not in the table, before or now. For a small job in a chat that is already open, a helper can cost more than it saves.
 - A chat in progress cannot load new helper files, so the runs used another installed helper with nearly the same tools (Read, Grep, Glob, Bash) and called CTXbuddy from the command line. `ctx-builder` itself was measured only at its start, above.
 - Before: one run for each bug. An earlier second version needed 3,803,666 tokens, so single runs differ a lot, but far less than this change. Three bugs in one project are few.
+
+### The same in a second project, against Claude without CTXbuddy
+
+On 2026-12-31 two past bugs of CTXbuddy itself (TypeScript and Python, 140 and 158 code files at the time) were each fixed once by a Claude Opus 5.6 helper with all its usual tools and no CTXbuddy, and once by a helper with few tools and CTXbuddy (`compile_context` and `change_code`). Both got the same request in plain words. Afterwards the tests of the real fix, which neither had seen, were run on all four.
+
+| | Claude alone | With CTXbuddy | Change |
+|---|---:|---:|---:|
+| Bug 1: tokens sent | 2,043,589 | 316,537 | −85% |
+| Bug 2: tokens sent | 1,641,649 | 1,041,152 | −37% |
+| **Both: tokens sent** | 3,685,238 | 1,357,689 | **−63%** |
+| Both: requests | 27 | 26 | −4% |
+| Both: cost at API list prices | $2.90 | $1.59 | **−45%** |
+| Hidden tests passed | 2 of 2 | 2 of 2 | same |
+
+- **Again it is the smaller start that saves**: 79,000 tokens in the first request against 9,400, on an account with 13 connectors. The number of requests is about the same. Someone without connectors will save less.
+- In bug 2, CTXbuddy needed more requests (18 against 13). Both helpers lost some of them because their tests ran at the same time and took each other's ports.
+- Two bugs, one run each, and the project is our own. The limits of the test above hold here too: a stand-in for `ctx-builder`, and the main chat is not counted.
 
 ## Not compared
 

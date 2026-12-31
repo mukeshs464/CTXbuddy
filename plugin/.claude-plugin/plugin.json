@@ -1,0 +1,17 @@
+{
+  "name": "ctxbuddy",
+  "version": "0.1.0",
+  "description": "Spends fewer tokens: gives Claude the code that matters, makes and tests edits in one step, and starts its helpers small.",
+  "author": {
+    "name": "CTXbuddy"
+  },
+  "repository": "https://github.com/mukeshs464/CTXbuddy",
+  "keywords": [
+    "tokens",
+    "cost",
+    "context",
+    "performance",
+    "security"
+  ],
+  "types": "./types/index.d.ts"
+}

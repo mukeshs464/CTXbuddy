@@ -273,16 +273,17 @@ export interface WindowRow extends Tally {
   endsAt: string;
 }
 
-/**
- * Use in windows of five hours, which is how Claude plans count their limit. All projects.
- */
-export async function readWindows(
-  days: number,
-  options: { home?: string; now?: number } = {}
-): Promise<WindowRow[]> {
-  const since = (options.now ?? Date.now()) - days * DAY_MS;
-  const prices = loadPrices();
-  const requests = new Map<string, { at: number; model: string; usage: Usage }>();
+export interface LoggedRequest {
+  at: number;
+  model: string;
+  usage: Usage;
+  /** Which chat or helper sent it. */
+  file: string;
+}
+
+/** Every request of all projects, once, oldest first. */
+export async function readRequests(since: number, options: { home?: string } = {}): Promise<LoggedRequest[]> {
+  const requests = new Map<string, LoggedRequest>();
   for (const file of await logFiles(path.join(options.home ?? os.homedir(), ".claude", "projects"), since)) {
     for (const line of (await fs.readFile(file, "utf-8")).split("\n")) {
       if (!line.includes('"usage"')) continue;
@@ -294,12 +295,23 @@ export async function readWindows(
       }
       const at = Date.parse(e.timestamp ?? "");
       const { id, model, usage } = e.message ?? {};
-      if (at >= since && id && model && model !== "<synthetic>" && usage) requests.set(`${id}:${e.requestId ?? ""}`, { at, model, usage });
+      if (at >= since && id && model && model !== "<synthetic>" && usage) requests.set(`${id}:${e.requestId ?? ""}`, { at, model, usage, file });
     }
   }
+  return Array.from(requests.values()).sort((a, b) => a.at - b.at);
+}
+
+/**
+ * Use in windows of five hours, which is how Claude plans count their limit. All projects.
+ */
+export async function readWindows(
+  days: number,
+  options: { home?: string; now?: number } = {}
+): Promise<WindowRow[]> {
+  const prices = loadPrices();
   const windows: WindowRow[] = [];
   let last = -Infinity;
-  for (const r of Array.from(requests.values()).sort((a, b) => a.at - b.at)) {
+  for (const r of await readRequests((options.now ?? Date.now()) - days * DAY_MS, options)) {
     const start = windowStart(r.at, last);
     if (start !== last) {
       windows.push({ startedAt: new Date(start).toISOString(), endsAt: new Date(start + WINDOW_MS).toISOString(), ...zero() });

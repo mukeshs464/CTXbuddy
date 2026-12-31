@@ -8,21 +8,14 @@ import { ContextCompiler } from "@ctx-compile/compiler";
 import { RUNGS, type StepTier } from "@ctx-compile/compiler/steps";
 import { resolveMcpServerDistPath } from "./init.js";
 import { configText, detectProject } from "./projectConfig.js";
+import { PLUGIN, RULES, RULES_START } from "./rules.js";
 import { recentUsage } from "./usage.js";
 
-const START = "<!-- ctx-compile:start -->";
+const START = RULES_START;
 const END = "<!-- ctx-compile:end -->";
 const AGENT_MARK = "<!-- written by ctx-compile setup -->";
 
-/** Loaded into every request, so it stays short. */
-const CLAUDE_MD_BLOCK = `${START}
-## Token rules (CTXbuddy)
-- Before reading or searching code, call \`compile_context\` with the task, \`hints\` (4 to 8 words you expect in the names of the code), and \`exclude\` symbols this chat already shows. If it answers with a list of places, call it again with every one the task may touch in \`focusSymbols\`. One more symbol: \`expand_symbols\`. A file's shape: \`file_outline\`. Where it is: \`find_symbol\`. Who uses it: \`find_references\`.
-- A packet is a start, not a limit: read any file it leaves out, and a function in full before you change it.
-- Make all edits of a step, with their tests, in one \`change_code\` call: it runs the tests too and shows only what failed. Rename with \`rename_symbol\`.
-- Slow app: \`diagnose\`, fix on a branch, commit, \`prove_fix\`. "Can it handle N users?": \`sustain\`, and repeat its answer as it is.
-- Follow the CTXbuddy hint on subagents; for a later or failed step call \`route_step\`. Never give code to write to a weaker model or lower effort than this chat has.
-${END}`;
+const CLAUDE_MD_BLOCK = `${START}\n${RULES}\n${END}`;
 
 const READ_TOOLS = [
   "Read",
@@ -123,6 +116,16 @@ function agentFile(a: AgentText & { name: string; model: string; effort: string 
     a.body,
     "",
   ].join("\n");
+}
+
+/** The same agents for the plugin, by file name. Claude Code gives a plugin's tools a longer name. */
+export function pluginAgents(): Record<string, string> {
+  return Object.fromEntries(
+    [...AGENTS, SAFEBUDDY].map((a) => {
+      const tools = a.tools?.replaceAll("mcp__ctx-compile__", `mcp__plugin_${PLUGIN}_ctx-compile__`).replace(", PowerShell", "");
+      return [`${a.name}.md`, agentFile({ ...a, tools }).replace(`${AGENT_MARK}\n\n`, "")];
+    })
+  );
 }
 
 /** The mod that shows CTXbuddy's packets inside Claude. */

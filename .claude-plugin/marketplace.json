@@ -1,0 +1,16 @@
+{
+  "name": "ctxbuddy",
+  "owner": {
+    "name": "CTXbuddy"
+  },
+  "metadata": {
+    "description": "CTXbuddy for Claude Code"
+  },
+  "plugins": [
+    {
+      "name": "ctxbuddy",
+      "source": "./plugin",
+      "description": "Spends fewer tokens: gives Claude the code that matters, makes and tests edits in one step, and starts its helpers small."
+    }
+  ]
+}

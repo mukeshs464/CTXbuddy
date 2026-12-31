@@ -661,3 +661,34 @@ test("ContextCompiler keeps room for every named function when one of them is ve
     await fs.rm(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("what a function calls is found in every language, by name and through an object", async () => {
+  // In each file, page calls first() directly and second() through something else.
+  const files: Record<string, string> = {
+    "a.ts": "function first(a: number) { return a; }\nclass Db { second(a: number) { return a; } }\nfunction page(db: any) {\n  return first(1) + db.second(1);\n}\n",
+    "a.js": "function first(a) { return a; }\nclass Db { second(a) { return a; } }\nfunction page(db) {\n  return first(1) + db.second(1);\n}\n",
+    "a.py": "def first(a):\n    return a\n\nclass Db:\n    def second(self, a):\n        return a\n\ndef page(db):\n    return first(1) + db.second(1)\n",
+    "A.java": "class A {\n  int first(int a) { return a; }\n  int second(int a) { return a; }\n  int page(A db) {\n    return first(1) + db.second(1);\n  }\n}\n",
+    "a.go": "package a\nfunc first(a int) int { return a }\ntype Db struct{}\nfunc (d Db) second(a int) int { return a }\nfunc page(db Db) int {\n\treturn first(1) + db.second(1)\n}\n",
+    "a.rs": "fn first(a: i32) -> i32 { a }\nstruct Db;\nimpl Db { fn second(&self, a: i32) -> i32 { a } }\nfn page(db: Db) -> i32 {\n  first(1) + db.second(1)\n}\n",
+    "A.cs": "class A {\n  int first(int a) { return a; }\n  int second(int a) { return a; }\n  int page(A db) {\n    return first(1) + db.second(1);\n  }\n}\n",
+    "a.php": "<?php\nfunction first($a) { return $a; }\nclass Db { function second($a) { return $a; } }\nfunction page($db) {\n  return first(1) + $db->second(1);\n}\n",
+    "a.rb": "def first(a)\n  a\nend\nclass Db\n  def second(a)\n    a\n  end\nend\ndef page(db)\n  first(1) + db.second(1)\nend\n",
+    "a.kt": "fun first(a: Int): Int { return a }\nclass Db { fun second(a: Int): Int { return a } }\nfun page(db: Db): Int {\n  return first(1) + db.second(1)\n}\n",
+    "a.swift": "func first(a: Int) -> Int { return a }\nclass Db { func second(a: Int) -> Int { return a } }\nfunc page(db: Db) -> Int {\n  return first(a: 1) + db.second(a: 1)\n}\n",
+    "a.c": "int first(int a) { return a; }\nint second(int a) { return a; }\nint page(struct Db *db) {\n  return first(1) + db->second(1);\n}\n",
+    "a.cpp": "int first(int a) { return a; }\nint second(int a) { return a; }\nint page() {\n  return first(1) + db::second(1);\n}\n",
+  };
+  for (const [file, code] of Object.entries(files)) {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "ctx-calls-"));
+    try {
+      await fs.writeFile(path.join(dir, file), code);
+      const line = code.split("\n").findIndex((l) => /\bpage\(/.test(l)) + 1;
+      const { formattedPacket } = await new ContextCompiler().compile(dir, { task: "wrong total", focusSymbols: [`${file}:${line}`], tokenBudget: 2000 });
+      // The definitions, not the calls in page.
+      for (const name of ["first", "second"]) assert.match(formattedPacket, new RegExp(`${name}\\((?:&?self, )?(?:int )?\\$?a\\b(?!: 1)`), `${file}: ${name}\n${formattedPacket}`);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  }
+});

@@ -3,6 +3,7 @@
  * every connector, plugin and skill adds. It goes out again with every step of a chat, so parts that
  * a project never uses cost the most of all. Sizes come from Claude Code's own log of the chat.
  */
+import { PLUGIN } from "./rules.js";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { storeDir, writeWhole } from "./store.js";
@@ -193,7 +194,7 @@ export function advise(parts: Array<StartupPart & { toolNames: string[] }>, uses
         return { ...p, uses: n, advice: "off-too" as const, why: `not used, ${shell.slice(5)} is` };
       }
       const with_ = (advice: Advice, why: string): Advised => ({ ...p, uses: n, advice, why });
-      if (p.id === `server:${OURS}`) return with_("keep", "CTXbuddy");
+      if (p.id === `server:${OURS}` || p.id === `plugin:${PLUGIN}`) return with_("keep", "CTXbuddy");
       if (twice.has(p.id)) return with_("off", `the same tools as ${twice.get(p.id)}`);
       if (p.kind === "connector" || p.kind === "plugin") return n === 0 ? with_("off", "not used") : with_("keep", `used ${n} time${n === 1 ? "" : "s"}`);
       if (p.kind === "tool") return n === 0 && OPTIONAL_TOOLS.has(p.name) ? with_("off-too", "not used") : with_("keep", n ? `used ${n} time${n === 1 ? "" : "s"}` : "part of Claude Code");

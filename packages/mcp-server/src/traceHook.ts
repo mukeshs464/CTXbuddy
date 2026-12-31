@@ -29,8 +29,9 @@ if (outFile && root) install(outFile, root);
 function install(out: string, appRoot: string): void {
   const current = new AsyncLocalStorage<Map<string, Step>>();
   const fold = (p: string) => (process.platform === "win32" ? p.toLowerCase() : p);
-  // A project opened through a linked folder is loaded by its real name.
-  const bases = [path.resolve(appRoot), fs.realpathSync(appRoot)].map((p) => fold(p + path.sep));
+  // A project opened through a linked folder is loaded by its real name; only `native` also writes
+  // out shortened Windows folder names.
+  const bases = [path.resolve(appRoot), fs.realpathSync(appRoot), fs.realpathSync.native(appRoot)].map((p) => fold(p + path.sep));
   /** Path inside the project, or null for packages and anything outside it. */
   const own = (file: string): string | null => {
     const full = path.resolve(file);
@@ -181,15 +182,20 @@ function install(out: string, appRoot: string): void {
   });
 
   // Exact call counts of every named project function, also those that are not exported and ES modules.
+  // Without `detailed`, an async function counts again after each await; and only functions loaded
+  // after this start are counted in detail, so it cannot wait for the first traced request.
   let session: inspector.Session | null = null;
+  try {
+    session = new inspector.Session();
+    session.connect();
+    session.post("Profiler.enable");
+    session.post("Profiler.startPreciseCoverage", { callCount: true, detailed: true });
+  } catch {
+    session = null;
+  }
   const takeCounts = (): Array<{ name: string; file: string; count: number }> => {
+    if (!session) return [];
     try {
-      if (!session) {
-        session = new inspector.Session();
-        session.connect();
-        session.post("Profiler.enable");
-        session.post("Profiler.startPreciseCoverage", { callCount: true, detailed: false });
-      }
       const calls: Array<{ name: string; file: string; count: number }> = [];
       session.post("Profiler.takePreciseCoverage", (err, taken) => {
         if (err) return;

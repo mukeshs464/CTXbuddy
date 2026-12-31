@@ -6,7 +6,7 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { RUNGS } from "@ctx-compile/compiler/steps";
-import { handleHook } from "./hookLogic.js";
+import { chatSize, handleHook } from "./hookLogic.js";
 import { loadPrices, requestCost } from "./prices.js";
 import { claudeLogDir, formatReport, formatWindows, readReport, readWindows } from "./report.js";
 import { isWrappable } from "./runCommand.js";
@@ -347,4 +347,12 @@ test("use is grouped by week, month and 5-hour window", async () => {
   const by = async (period: "week" | "month") => (await readReport(repo, 3, { logDir: dir, now, by: period })).usage.map((u) => [u.day, u.requests]);
   assert.deepEqual(await by("week"), [["2026-12-14", 3], ["2026-12-21", 1]]); // 20 December 2026 is a Sunday
   assert.deepEqual(await by("month"), [["2026-12", 4]]);
+});
+
+test("the size of a chat is that of its own last request", async () => {
+  const line = (tokens: number, more = {}) => JSON.stringify({ message: { model: "claude-opus-5-6", usage: { input_tokens: 2, cache_read_input_tokens: tokens } }, ...more });
+  const dir = await folder("size", { "chat.jsonl": [line(5), "x".repeat(400_000), line(200_000), line(9, { isSidechain: true }), '{"half', '{"type":"user"}'].join("\n"), "new.jsonl": "" });
+  assert.equal(await chatSize(path.join(dir, "chat.jsonl")), 200_002);
+  assert.equal(await chatSize(path.join(dir, "new.jsonl")), 0);
+  assert.equal(await chatSize(path.join(dir, "none.jsonl")), 0);
 });

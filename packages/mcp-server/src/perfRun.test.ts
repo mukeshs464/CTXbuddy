@@ -122,8 +122,9 @@ test("a copy installs its own packages, and secrets reach the app only when name
   assert.equal(findJar(java, "target/*.jar"), path.join(java, "target", "a.jar"));
 });
 
+/** Starts somewhere by chance, so that two runs of these tests at once do not take the same port. */
 const freePort = async () => {
-  for (let p = 4870; ; p++) if (await portFree(p)) return p;
+  for (let p = 20_000 + Math.floor(Math.random() * 20_000); ; p++) if (await portFree(p)) return p;
 };
 
 test("a traced request names the function that runs in a loop, for CommonJS and ES modules", async () => {
@@ -159,7 +160,7 @@ test("a traced request names the function that runs in a loop, for CommonJS and 
       const cause = findCause(trace, [{ call: "findItems", name: "findItems", line: 5, filePath: "server.js" }]);
       assert.equal(cause?.rule, "repeated-call");
       assert.deepEqual(cause?.symbols, [{ file: "store.js", symbol: "findItems" }]);
-      assert.match(cause?.text ?? "", i === 0 ? /ran 20 times in one request, one after another, \d+ ms of the/ : /count is measured, its time is not/);
+      assert.match(cause?.text ?? "", i === 0 ? /ran 20 times in one request, one after another, \d+ ms of the/ : /ran 20 times in one request, .*count is measured, its time is not/);
     } finally {
       delete process.env.PORT;
     }

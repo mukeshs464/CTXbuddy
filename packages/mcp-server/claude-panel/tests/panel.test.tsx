@@ -283,3 +283,19 @@ test('a survey keeps the place above the prompt', async ($, on) => {
   expect(JSON.stringify(await ui.drawn())).not.toContain('"saved"')
   await ui.unmount()
 })
+
+test('only our own helpers go without the instructions of connectors', async ($, on) => {
+  on('agent.list', () => ({
+    value: [
+      { id: 'a1', type: 'ctxbuddy:ctx-builder', description: 'x', status: 'running' },
+      { id: 'a2', type: 'general-purpose', description: 'x', status: 'running' },
+    ],
+  }))
+  on('prompt.attachment', (_, e) => ({ text: e.text }))
+  const sent = (type: string, agentId?: string) =>
+    $.prompt.attachment({ type, text: 'How to use it', origin: { kind: 'engine' }, ...(agentId ? { agentId } : {}) }).then(r => r.text)
+  expect(await sent('mcp_instructions_delta', 'a1')).toBe(null)
+  expect(await sent('mcp_instructions_delta', 'a2')).toBe('How to use it')
+  expect(await sent('mcp_instructions_delta')).toBe('How to use it')
+  expect(await sent('todo_reminder', 'a1')).toBe('How to use it')
+})

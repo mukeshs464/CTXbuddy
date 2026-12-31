@@ -100,7 +100,15 @@ npm run init:mcp
 
 Code tools: `compile_context`, `expand_symbols`, `file_outline`, `find_symbol`, `find_references`, `change_code`, `edit_symbol`, `rename_symbol`, `route_step` and `inspect_graph`. TypeScript, JavaScript, Python, Java, Go, Rust, C#, PHP, Ruby, Kotlin, Swift, C and C++ are indexed; paths in the root `.gitignore` are left out (`!path` in `.ctxignore` brings one back).
 
-#### Claude Code: set up one project
+#### Claude Code: install the plugin
+```
+/plugin marketplace add mukeshs464/CTXbuddy
+/plugin install ctxbuddy@ctxbuddy
+```
+
+This is the simplest way: the MCP server, the helpers, the hooks and the card above the message box in one install, for all your projects, with nothing to build. It needs Node.js 20. The plugin is made from this repository with `npm run build:plugin` and lives in [`plugin/`](plugin/README.md). Trying it with others: [docs/TRY_CTXBUDDY.md](docs/TRY_CTXBUDDY.md). Other apps use the MCP server on its own, as above.
+
+#### Claude Code: set up one project from this repository
 ```bash
 node packages/mcp-server/dist/cli.js setup <project folder>      # add --dry-run to preview
 node packages/mcp-server/dist/cli.js doctor <project folder>     # checks everything, with the fix for each problem
@@ -146,6 +154,7 @@ An agent sends the whole chat again with every request. So text that is there fr
 ```bash
 node packages/mcp-server/dist/cli.js audit <project folder>          # what your own chats spent tokens on, and what CTXbuddy would have taken out
 node packages/mcp-server/dist/cli.js slim <project folder>           # connectors and plugins this project never used; --apply switches them off here only, --undo takes it back
+node packages/mcp-server/dist/cli.js team export                   # your sums by week in a file, without chats, code or project names; `team <folder>` adds everyone's up
 node packages/mcp-server/dist/cli.js prove <project folder> --commit <a commit with tests> --check "npm test"   # the same task without and with CTXbuddy, by your own Claude
 ```
 

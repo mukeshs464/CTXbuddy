@@ -54,7 +54,7 @@ const GIT_COCHANGE_TTL_MS = 30_000;
 
 const DISK_CACHE_DIR = ".ctx-compile";
 /** Raise this when the parser's output changes, so old caches are dropped. */
-const DISK_CACHE_VERSION = 5;
+const DISK_CACHE_VERSION = 6;
 
 export interface IncrementalIndexStats {
   parsedFiles: number;
