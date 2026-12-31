@@ -6,7 +6,7 @@ import path from "node:path";
 import { after, test } from "node:test";
 import { ContextCompiler } from "@ctx-compile/compiler";
 import { parse } from "yaml";
-import { appCommand, configForRun, readAppConfig } from "./appConfig.js";
+import { appCommand, configForRun, readAppConfig, sampleAddress } from "./appConfig.js";
 import { appEnv, findJar, installCommand, localScript, runApp } from "./appRun.js";
 import { CLI_PATH } from "./devbuddy.js";
 import { portFree, runDoctor } from "./doctor.js";
@@ -164,6 +164,30 @@ test("a traced request names the function that runs in a loop, for CommonJS and 
       delete process.env.PORT;
     }
   }
+});
+
+test("a page with an id is traced at the address from pages.samples, and not at all without one", async () => {
+  const port = await freePort();
+  const dir = project({
+    "package.json": "{}",
+    "store.js": `const findOrder = async (id) => { await new Promise((r) => setTimeout(r, 20)); return id; };\nmodule.exports = { findOrder };\n`,
+    "server.js": `const http = require("node:http");
+const { findOrder } = require("./store");
+http.createServer(async (req, res) => {
+  const id = /^\\/orders\\/(\\d+)$/.exec(req.url)?.[1];
+  if (id) await findOrder(id);
+  res.writeHead(id || req.url === "/health" ? 200 : 404).end("{}");
+}).listen(${port});
+`,
+    "devbuddy.yml": `target: {port: ${port}}\nstart: {command: node server.js}\nready: {healthUrl: /health, timeoutSeconds: 20}\npages:\n  samples: {"GET /orders/{id} id": 7, id: 8}\n`,
+  });
+  const cfg = readAppConfig(path.join(dir, "devbuddy.yml"));
+  assert.equal(sampleAddress(cfg, "GET /orders/{id}"), "/orders/7");
+  assert.equal(sampleAddress(cfg, "GET /users/{id}"), "/users/8");
+  assert.equal(sampleAddress(cfg, "GET /shops/{shop}"), null);
+  const traces = await tracePages(cfg, dir, ["GET /orders/{id}", "GET /shops/{shop}", "GET /missing"], "t2");
+  assert.deepEqual([...traces.keys()], ["GET /orders/{id}"], "no address and 'not found' are left out");
+  assert.match(findCause(traces.get("GET /orders/{id}"), [])?.text ?? "", /^Most of the time is in findOrder \(store\.js\)/);
 });
 
 const PYTHON_READY =

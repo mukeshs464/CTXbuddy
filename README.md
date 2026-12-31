@@ -261,6 +261,10 @@ Costs from Claude Code's logs use API list prices, like `report`; a `+` means th
 | `prove_fix` | Needs only the project, the endpoint and the branch with the fix, all committed. "Before" is the open commit; when the fix branch itself is open, it is the commit where that branch left `main`. It starts both versions in separate copies, compares load results, answers and tests, and code gives the verdict: `PROVEN`, `IMPROVED`, `NO REAL CHANGE`, `WORSE` or `BROKE SOMETHING`. |
 | `job_status` | Waits for a run and returns the result. |
 
+A page with an id, like `GET /orders/{id}`, needs one that exists: `samples: {id: "7"}` under `pages` in `devbuddy.yml`. Without it, `diagnose` says that the page was not traced.
+
+Whether these tools make Claude better at fixing slow pages than Claude alone is not measured yet. The test for it is ready: [benchmarks/claude-vs-devbuddy](benchmarks/claude-vs-devbuddy/README.md).
+
 #### SafeBuddy: security
 SafeBuddy attacks a copy of the project's own app on this computer, gives each proven hole to Claude, and repeats the attack to prove the fix. Today it checks access (login, owner, admin, own role), leaked keys, old libraries, headers, cookies, other websites, exposed files, logs, prices, payment messages, private data in the test database and the rights of its user. In Claude: *"Use SafeBuddy on this project."* For a website address it does a light check without attacks: `ctx-compile safebuddy site <address>`. The dashboard shows the results, and [a check for GitHub](docs/SAFEBUDDY.md#on-a-pull-request) blocks pull requests that open a proven hole. What it needs, what it does not check and its safety rules: [docs/SAFEBUDDY.md](docs/SAFEBUDDY.md).
 
@@ -331,7 +335,8 @@ Or enable automated Pull Request comments via [.github/workflows/ctx-pr-bot.yml]
 ├── apps/
 │   └── web/           # React 19 + Vite + Tailwind + React Flow dashboard (Simple, Compare, Pro, Workspaces, Connect Agent) + vercel.json
 ├── examples/          # Practice apps with planted holes that test SafeBuddy
-├── benchmarks/        # Synthetic TS/Python microservice fixtures, 10-task benchmark suite, REPORT.md & results.json
+├── benchmarks/        # Synthetic TS/Python microservice fixtures, 10-task benchmark suite, REPORT.md & results.json;
+│                      # claude-vs-devbuddy/: does DevBuddy help Claude fix slow pages?
 ├── scripts/
 │   └── dev.mjs        # One-command full-stack launcher (`npm run dev` / `node scripts/dev.mjs --check`)
 ├── Dockerfile         # Node 22 Alpine Router API image with /health check & /data SQLite path

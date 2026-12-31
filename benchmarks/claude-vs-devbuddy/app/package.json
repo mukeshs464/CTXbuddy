@@ -1,0 +1,11 @@
+{
+  "name": "corner-shop",
+  "version": "1.0.0",
+  "private": true,
+  "description": "The corner shop's web service",
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "start": "node --no-warnings server.js",
+    "test": "node --no-warnings --test"
+  }
+}

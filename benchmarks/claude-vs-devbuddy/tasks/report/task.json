@@ -1,0 +1,10 @@
+{
+  "page": "GET /reports/sales?month=2026-03",
+  "limitMs": 3000,
+  "load": [
+    "/reports/sales?month=2026-03",
+    "/reports/sales?month=2026-06",
+    "/reports/sales?month=2026-10"
+  ],
+  "samples": {}
+}

@@ -1,0 +1,12 @@
+{
+  "page": "GET /search?q=lamp",
+  "limitMs": 400,
+  "load": [
+    "/search?q=lamp",
+    "/search?q=chair",
+    "/search?q=round",
+    "/search?q=blue",
+    "/search?q=vase"
+  ],
+  "samples": {}
+}

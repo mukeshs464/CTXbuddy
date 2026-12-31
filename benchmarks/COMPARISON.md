@@ -198,4 +198,6 @@ Not measurably so far. On 2026-12-31 three real past bugs of DevBuddy were each 
 
 ## Not compared
 
+Claude with DevBuddy against Claude alone, on slow pages: the test is built and its judge is checked, but it has not been run with a real Claude yet. How it works, and what it could show: [claude-vs-devbuddy/README.md](claude-vs-devbuddy/README.md).
+
 serena was not run, so nothing here is measured against it. From its documentation: it uses language servers, which know the types and cover over 40 languages. CTXbuddy matches names and imports without installing anything, in 13 languages, and can be wrong where two things share a name.

@@ -1,0 +1,14 @@
+{
+  "page": "GET /customers/{id}/orders",
+  "limitMs": 400,
+  "load": [
+    "/customers/12/orders",
+    "/customers/45/orders",
+    "/customers/77/orders",
+    "/customers/150/orders",
+    "/customers/233/orders"
+  ],
+  "samples": {
+    "id": "12"
+  }
+}

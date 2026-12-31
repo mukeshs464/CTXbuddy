@@ -24,6 +24,8 @@ export interface AppConfig {
   targetP95Ms?: number;
   /** Request body file per page, absolute. */
   bodies: Record<string, string>;
+  /** A value per path variable, by its name or by "GET /orders/{id} id", like DevBuddy reads them. */
+  samples: Record<string, string>;
 }
 
 type Section = Record<string, unknown>;
@@ -52,6 +54,11 @@ export function readAppConfig(file: string): AppConfig {
   for (const [page, body] of Object.entries(section(section(root.pages).bodies))) {
     if (typeof body === "string") bodies[normalizePage(page)] = path.resolve(dir, body);
   }
+  const samples: Record<string, string> = {};
+  for (const [name, value] of Object.entries(section(section(root.pages).samples))) {
+    const v = str(value);
+    if (v) samples[name] = v;
+  }
   return {
     file: path.resolve(file),
     local: (str(target.mode) ?? "local") === "local",
@@ -70,7 +77,19 @@ export function readAppConfig(file: string): AppConfig {
     testCommand: str(section(root.test).command),
     targetP95Ms: load.targetP95Ms === undefined ? undefined : Number(load.targetP95Ms),
     bodies,
+    samples,
   };
+}
+
+/** "GET /orders/{id}" -> "/orders/7" with the config's samples; null when a value is missing. */
+export function sampleAddress(cfg: Pick<AppConfig, "samples">, page: string): string | null {
+  let missing = false;
+  const address = page.slice(page.indexOf(" ") + 1).replace(/\{(\w+)[^}]*\}/g, (_, name: string) => {
+    const value = cfg.samples[`${page} ${name}`] ?? cfg.samples[name];
+    if (value === undefined) missing = true;
+    return encodeURIComponent(value ?? "");
+  });
+  return missing ? null : address;
 }
 
 /**

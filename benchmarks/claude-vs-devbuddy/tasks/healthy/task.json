@@ -1,0 +1,20 @@
+{
+  "page": "GET /categories/{id}",
+  "limitMs": 400,
+  "load": [
+    "/categories/1",
+    "/categories/2",
+    "/categories/3",
+    "/categories/4",
+    "/categories/5",
+    "/categories/6",
+    "/categories/7",
+    "/categories/8",
+    "/categories/9",
+    "/categories/10"
+  ],
+  "samples": {
+    "id": "3"
+  },
+  "healthy": true
+}

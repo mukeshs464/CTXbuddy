@@ -3,7 +3,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseEvidencePacket, type EvidencePacket } from "@ctx-compile/contract";
 import type { ContextCompiler, LoopedCall } from "@ctx-compile/compiler";
-import type { AppConfig } from "./appConfig.js";
+import { type AppConfig, sampleAddress } from "./appConfig.js";
 import { appEnv } from "./appRun.js";
 import { ensurePerfDir } from "./devbuddy.js";
 import { answers, startSession } from "./safebuddy/appSession.js";
@@ -40,7 +40,7 @@ export function traceable(cfg: AppConfig): "node" | "python" | null {
   return fs.existsSync(path.join(cfg.appDir, "package.json")) ? "node" : null;
 }
 
-/** Starts the app once more with the trace hook and sends a few requests to each GET page. */
+/** Starts the app once more with the trace hook and sends a few requests to each GET page with a known address. */
 export async function tracePages(
   cfg: AppConfig,
   repoPath: string,
@@ -48,7 +48,10 @@ export async function tracePages(
   runId: string
 ): Promise<Map<string, PageTrace>> {
   const traces = new Map<string, PageTrace>();
-  const paths = pages.filter((p) => p.startsWith("GET ")).map((p) => p.slice(4));
+  const paths = pages.flatMap((page) => {
+    const address = page.startsWith("GET ") ? sampleAddress(cfg, page) : null;
+    return address === null ? [] : [{ page, address }];
+  });
   if (paths.length === 0 || !cfg.command) return traces;
   const dir = ensurePerfDir(repoPath, "traces");
   const out = path.join(dir, `${runId}.jsonl`);
@@ -65,10 +68,10 @@ export async function tracePages(
     readyTimeoutSeconds: cfg.readyTimeoutSeconds,
   });
   try {
-    for (const [i, page] of paths.entries()) {
-      await answers(cfg.baseUrl + page, {}, 30_000); // warm up
+    for (const [i, { address }] of paths.entries()) {
+      await answers(cfg.baseUrl + address, {}, 30_000); // warm up
       for (let n = 0; n < REQUESTS; n++) {
-        await answers(cfg.baseUrl + page, { headers: { "x-ctx-trace": String(i) } }, 30_000);
+        await answers(cfg.baseUrl + address, { headers: { "x-ctx-trace": String(i) } }, 30_000);
       }
     }
   } finally {
@@ -77,9 +80,10 @@ export async function tracePages(
   const lines = await readJsonLines<PageTrace & { id: string; note?: string }>(out);
   const reason = lines.find((l) => l.note)?.note;
   if (reason) throw new Error(reason);
-  for (const [i, page] of paths.entries()) {
-    const mine = lines.filter((l) => l.id === String(i)).sort((a, b) => a.ms - b.ms);
-    if (mine.length > 0) traces.set(`GET ${page}`, mine[Math.floor(mine.length / 2)]);
+  for (const [i, { page }] of paths.entries()) {
+    // "Not found" says nothing about why the real page is slow.
+    const mine = lines.filter((l) => l.id === String(i) && l.status < 400).sort((a, b) => a.ms - b.ms);
+    if (mine.length > 0) traces.set(page, mine[Math.floor(mine.length / 2)]);
   }
   if (traces.size === 0 && traceable(cfg) === "python") throw new Error("only Flask, Starlette and FastAPI apps can be traced");
   return traces;
@@ -204,7 +208,10 @@ export async function explainPackets(
   let traces = new Map<string, PageTrace>();
   if (traceable(cfg)) {
     try {
-      traces = await tracePages(cfg, repoPath, packets.map(({ packet: p }) => `${p.endpoint.method} ${p.endpoint.path}`), runId);
+      const pages = packets.map(({ packet: p }) => `${p.endpoint.method} ${p.endpoint.path}`);
+      traces = await tracePages(cfg, repoPath, pages, runId);
+      const unknown = pages.filter((p) => p.startsWith("GET ") && sampleAddress(cfg, p) === null);
+      if (unknown.length > 0) note = `not traced: ${unknown.join(", ")}. Give an id that exists under pages.samples in devbuddy.yml, like samples: {id: "7"}`;
     } catch (e) {
       note = `the slow function was not traced: ${(e as Error).message}`;
     }
