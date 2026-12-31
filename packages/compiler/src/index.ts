@@ -19,6 +19,7 @@ export {
   withExport,
 } from "./packer.js";
 export type { LoopedCall, PageInfo } from "./pages.js";
+export { changeCode, type CodeEdit, type EditsResult } from "./edits.js";
 export { detectLanguage, GRAMMAR_FILES } from "./languages.js";
 export { AstParser } from "./parser.js";
 export { classifyCommand, compressOutput } from "./outputCompress.js";

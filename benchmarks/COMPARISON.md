@@ -69,6 +69,16 @@ So the tool names go in both cases. In the first case the connector's instructio
 - **CTXbuddy itself adds about 540 tokens to every request**: its rules, helper agents and tool names. In a very small task it costs more than it saves. `prove` said so in our own test: COSTS MORE, 4%, for a one-line fix.
 - We chose the steps: mostly reading code, with one test run. rtk is made for noisy commands, and the table below has a list of those. The steps are the same for all, so this does not show what a compiled packet changes in Claude's choice of steps; the A/B test further down does.
 
+**Helper agents.** A helper gets the text of everything the user has connected, unless its file has a list of tools. `node benchmarks/helpers.mjs` starts one helper that runs one command, for a user with 12 made-up connectors of 20 tools each:
+
+| Helper | Its first request | Its second request |
+|---|---:|---:|
+| Claude Code's own (`general-purpose`) | 11,128 | 15,076 |
+| `ctx-builder` | 5,568 | 8,724 |
+| `ctx-builder`, unused connectors switched off with `slim` | 5,568 | 5,649 |
+
+A connector's instructions still reach `ctx-builder` with its second request; only `slim` takes them out.
+
 ### Cursor and Claude Code themselves
 
 Not measured by us; from their own pages. Both already load the full description of a connector's tools only when needed. [Cursor](https://cursor.com/blog/dynamic-context-discovery) reports 46.9% fewer tokens for runs that used such tools, varying a lot with the number of servers, and [Claude Code](https://code.claude.com/docs/en/agent-sdk/tool-search) does the same with its tool search. The numbers above are **after** that: Claude Code's tool search was on in all of these chats. What stays are the names, the instructions and the skills of everything connected.
@@ -195,6 +205,25 @@ Not measurably so far. On 2026-12-31 three real past bugs of DevBuddy were each 
 - Two checks of the hidden tests were not counted, because the request did not ask for them: how a row of numbers is written (first task) and an internal label (third task). Both versions failed them in the same way.
 - **Why better picking did not show:** in the third task the version before sent only code that had nothing to do with it, and the new one listed the right files. But the other agent found them with one search. And in two of three tasks the agent with the new version did not even read the code it had chosen: it opened the whole files, because it was going to change them.
 - Three tasks in one project are few. In a larger project, or where the right words are hard to guess, a search may cost more; that is not measured.
+
+### Does a helper with few tools finish the same tasks for less?
+
+Yes, in this test. On 2026-12-31 the same three past bugs were fixed again by Claude Opus 5.6, twice each, now by a helper with a short list of tools, all edits and tests in one step (`change_code`), and the matching tests sent with the chosen code. The figures are all requests of the helpers, from Claude Code's logs.
+
+| Three bugs together | Before: helper with all tools | Now, run 1 | Now, run 2 | Change, average of the two |
+|---|---:|---:|---:|---:|
+| First request of a helper | 77,638 | 9,757 | 9,238 | −88% |
+| Requests | 26 | 24 | 23 | −10% |
+| Tokens sent | 2,947,364 | 918,003 | 818,235 | **−71%** |
+| Cost at API list prices | $3.00 | $1.50 | $1.30 | **−53%** |
+| Bugs that pass the hidden tests | 2 of 3 | 2 of 3 | 2 of 3 | same |
+
+- **Almost all of it comes from the smaller start**, not from fewer requests. The third bug failed the same two hidden checks each time, before and now; one of them is the internal label mentioned above.
+- All six runs got their tests to pass with the first `change_code` call.
+- **This user has 13 connectors and many plugins.** With fewer of them the start is smaller and so is the saving; `helpers.mjs` above shows a smaller case.
+- The chat that starts the helper has a cost of its own, which is not in the table, before or now. For a small job in a chat that is already open, a helper can cost more than it saves.
+- A chat in progress cannot load new helper files, so the runs used another installed helper with nearly the same tools (Read, Grep, Glob, Bash) and called CTXbuddy from the command line. `ctx-builder` itself was measured only at its start, above.
+- Before: one run for each bug. An earlier second version needed 3,803,666 tokens, so single runs differ a lot, but far less than this change. Three bugs in one project are few.
 
 ## Not compared
 

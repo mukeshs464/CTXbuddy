@@ -55,7 +55,7 @@ const WIDE_EDIT = /\b(?:all|every|everywhere|across|each)\b/i;
 export const HIGH_COMPLEXITY = 0.55;
 const TRIVIAL_COMPLEXITY = 0.15;
 /**
- * Starting a subagent wrote about 66,000 tokens to the prompt cache in a measured session, so it
+ * Starting a subagent wrote 20,000 (short list of tools) to 78,000 tokens (all tools) to the prompt cache in measured sessions, so it
  * only pays off for work much larger than reading this much code.
  */
 export const SMALL_JOB_TOKENS = 6000;

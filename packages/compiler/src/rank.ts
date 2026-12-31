@@ -155,7 +155,7 @@ function bm25<T>(docs: Map<T, Text>, query: string[], weights: Map<string, numbe
   return { scores, matched };
 }
 
-const isTest = (file: string): boolean =>
+export const isTest = (file: string): boolean =>
   // Maven and Gradle keep product code here, whatever it is called: `LoadTest.java` can be a feature.
   !/(?:^|\/)src\/main\//.test(file) &&
   (/(?:^|\/)(?:tests?|__tests__|qa|specs?)\//i.test(file) ||

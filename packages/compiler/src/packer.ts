@@ -1,5 +1,5 @@
 import type { CodeGraph } from "./graph.js";
-import { blend, pagesIn, type Ranking } from "./rank.js";
+import { blend, isTest, pagesIn, type Ranking } from "./rank.js";
 import { routeStep } from "./stepRouter.js";
 import { countTokens } from "./tokenizer.js";
 import type {
@@ -34,6 +34,10 @@ const SMALL_CLASS = 300;
 export const DEFAULT_TOKEN_BUDGET = 4000;
 /** Code that the caller chose itself may take this much when it set no budget: it would open the files next. */
 const CHOSEN_BUDGET = 8000;
+/** Room for the tests of the chosen code. Without them the caller opens the whole test file. */
+const TESTS_BUDGET = 1500;
+const TEST_FILES = 2;
+const TESTS_PER_FILE = 2;
 /** The list to choose from. In 77 real commits, a longer one held little more of the code that changed. */
 const LIST_FILES = 20;
 const LIST_NAMES = 12;
@@ -118,6 +122,39 @@ function allTokens(graph: CodeGraph): number {
   return n;
 }
 
+const bareName = (file: string): string =>
+  (file.split("/").pop() ?? "").replace(/\.[^.]+$/, "").replace(/^[Tt]est_?|[._-]?[Tt]ests?$|[._-]?[Ss]pecs?$/g, "").toLowerCase();
+
+/** For the chosen code, the test files that go with it: each with its class, and the tests closest to the change. */
+function testsOf(graph: CodeGraph, chosen: SymbolNode[], scoreOf: (s: SymbolNode) => number): Array<{ tested: string; symbols: SymbolNode[] }> {
+  const code = chosen.filter((s) => !isTest(s.filePath));
+  const ids = new Set(code.map((s) => s.id));
+  // A test often calls another method of the same class.
+  const near = new Set(code.flatMap((s) => (graph.files.get(s.filePath)?.symbolIds ?? []).filter((id) => {
+    const o = graph.nodes.get(id);
+    return o !== undefined && (contains(o, s) || o.qualifiedName.split(".")[0] === s.qualifiedName.split(".")[0]);
+  })));
+  const names = new Map(code.map((s) => [bareName(s.filePath), s.filePath.split("/").pop() as string]));
+  const found: Array<{ tested: string; value: number; symbols: SymbolNode[] }> = [];
+  for (const [filePath, info] of graph.files) {
+    if (!isTest(filePath)) continue;
+    const symbols = info.symbolIds.map((id) => graph.nodes.get(id)).filter((s): s is SymbolNode => s !== undefined);
+    const uses = (s: SymbolNode) =>
+      (graph.outgoing.get(s.id) ?? []).reduce((n, e) => n + (e.kind === "git_cochange" || e.kind === "imports" ? 0 : ids.has(e.to) ? 2 : near.has(e.to) ? 1 : 0), 0);
+    const byName = names.get(bareName(filePath));
+    const links = symbols.reduce((n, s) => n + uses(s), 0);
+    if (!byName && links === 0) continue;
+    const group = symbols.find((s) => s.kind === "class");
+    const tests = symbols
+      .filter((s) => s.kind === "method" || s.kind === "function" || s.name.startsWith("test: "))
+      .sort((a, b) => scoreOf(b) + 0.2 * Math.min(uses(b), 3) - (scoreOf(a) + 0.2 * Math.min(uses(a), 3)));
+    found.push({ tested: byName ?? (code[0].filePath.split("/").pop() as string), value: (byName ? 100 : 0) + links, symbols: [...(group ? [group] : []), ...tests.slice(0, TESTS_PER_FILE)] });
+  }
+  // One link can be chance: a file that is only linked counts when no test has the name of the code.
+  const sure = found.filter((f) => f.value >= 100);
+  return (sure.length > 0 ? sure : found.filter((f) => f.value >= 2)).sort((a, b) => b.value - a.value).slice(0, TEST_FILES);
+}
+
 /** The symbols inside `sym`, without those inside one of them. */
 function membersOf(graph: CodeGraph, sym: SymbolNode): SymbolNode[] {
   if (sym.kind === "function" || sym.kind === "method") return [];
@@ -192,7 +229,7 @@ export function packContext(
   }
   const isChoice = Boolean(options.shortlist) && chosen.length > 0;
   const chosenTokens = chosen.reduce((sum, s) => sum + s.tokensFull + HEADER_TOKENS, PACKET_HEADER_TOKENS + countTokens(task));
-  const tokenBudget = options.tokenBudget ?? (isChoice ? Math.min(CHOSEN_BUDGET, Math.max(DEFAULT_TOKEN_BUDGET, chosenTokens)) : DEFAULT_TOKEN_BUDGET);
+  const tokenBudget = options.tokenBudget ?? (isChoice ? Math.min(CHOSEN_BUDGET, Math.max(DEFAULT_TOKEN_BUDGET, chosenTokens + TESTS_BUDGET)) : DEFAULT_TOKEN_BUDGET);
   // The function to start from: one the request names, or else the best match.
   const main = sorted.find((s) => named.has(s.id)) ?? (best > 0 ? sorted[0] : undefined);
   const callees = main ? calledBy(graph, main) : new Set<string>();
@@ -210,7 +247,7 @@ export function packContext(
   // others the task names out of the packet.
   const waiting = new Map(sorted.filter((s) => named.has(s.id)).map((s) => [s.id, s.tokensSig + HEADER_TOKENS]));
 
-  const send = (sym: SymbolNode, limit: number): boolean => {
+  const send = (sym: SymbolNode, limit: number, why?: string): boolean => {
     waiting.delete(sym.id);
     if (selectedIds.has(sym.id) || isExcluded(sym) || items.length >= maxSymbols) return false;
     // A method inside a class that is already included in full would be sent twice.
@@ -234,7 +271,7 @@ export function packContext(
       ...(chosen.isOutline ? { isOutline: true } : {}),
       score: Number(scoreOf(sym).toFixed(3)),
       tokens: chosen.tokens + (sym.exportText ? 2 : 0),
-      reason: whyChosen(graph, ranking, sym, { main, named, callees, items, focused: isFocused(sym.filePath) }),
+      reason: why ?? whyChosen(graph, ranking, sym, { main, named, callees, items, focused: isFocused(sym.filePath) }),
       matched: ranking.matched.get(sym.id) ?? [],
       ...(named.has(sym.id) ? { named: true } : {}),
       content: withExport(sym, chosen.content),
@@ -256,6 +293,14 @@ export function packContext(
   if (isChoice) {
     // The shortest first, so that one long function does not leave the others without their code.
     for (const sym of [...chosen].sort((a, b) => a.tokensFull - b.tokensFull)) send(sym, tokenBudget);
+    let room = TESTS_BUDGET;
+    for (const { tested, symbols } of testsOf(graph, chosen, scoreOf)) {
+      for (const sym of symbols) {
+        const before = usedTokens;
+        if (room > 0) send(sym, room, `tests ${tested}`);
+        room -= usedTokens - before;
+      }
+    }
   } else if (!isList) {
     if (main) send(main, tokenBudget);
     for (const sym of sorted) if (named.has(sym.id)) send(sym, tokenBudget);

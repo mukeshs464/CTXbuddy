@@ -1,5 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { routeStep, type ContextCompiler, type SymbolNode } from "@ctx-compile/compiler";
+import path from "node:path";
+import { changeCode, routeStep, type ContextCompiler, type SymbolNode } from "@ctx-compile/compiler";
 import { z } from "zod";
 
 const MAX_REFERENCES = 30;
@@ -16,6 +17,27 @@ function declaration(s: SymbolNode): string {
     .replace(/\s+/g, " ")
     .trim();
   return flat.length > 160 ? `${flat.slice(0, 157)}...` : flat;
+}
+
+/** Below the time after which programs give up on a tool that does not answer. */
+const TEST_LIMIT_MS = 9 * 60_000;
+/** More of a failure than this is rarely read; the whole output is in the file that is named. */
+const MAX_OUTPUT = 6000;
+
+/** Runs a plain test command. The first line says how it ended; of a run that passed, little else is sent. */
+async function runTests(command: string, folder: string): Promise<{ passed: boolean; text: string }> {
+  const [{ isWrappable, runPlain }, { ownFilters }, { shrinkOutput }, { saveRawOutput }] = await Promise.all([
+    import("./runCommand.js"), import("./filters.js"), import("./shrink.js"), import("./store.js"),
+  ]);
+  if (!isWrappable(command, await ownFilters(folder).catch(() => []))) {
+    return { passed: false, text: `Tests not run: only one plain test, build, lint or type-check command is accepted, not "${command}". For another folder use testFolder.` };
+  }
+  const { code, raw, timedOut } = await runPlain(command, folder, TEST_LIMIT_MS);
+  let shown = ((await shrinkOutput(command, raw, folder).catch(() => null)) ?? raw).trim();
+  const limit = code === 0 ? 600 : MAX_OUTPUT;
+  if (shown.length > limit) shown = `[start left out; full output in ${await saveRawOutput(raw)}]\n${shown.slice(-limit)}`;
+  const end = timedOut ? `stopped after ${TEST_LIMIT_MS / 60_000} minutes` : code === 0 ? "PASSED" : `FAILED (exit ${code})`;
+  return { passed: code === 0, text: `Tests: ${end}\n${shown}`.trim() };
 }
 
 const repoPath = z.string().describe("Absolute path to the repository root");
@@ -98,6 +120,39 @@ export function registerCodeTools(server: McpServer, compiler: ContextCompiler):
           ...lines,
         ].join("\n")
       );
+    }
+  );
+
+  server.tool(
+    "change_code",
+    "Make all changes of a step in one call, with the tests for them, then run the tests. Writes everything or nothing. Answers with the test result and only what failed.",
+    {
+      repoPath,
+      edits: z
+        .array(
+          z.object({
+            symbol: z.string().optional().describe("Id, name or Class.method to change as a whole"),
+            filePath: z.string().optional().describe("With find, for a new file, or to tell symbols of one name apart"),
+            find: z.string().optional().describe("Text to replace; must be in the file exactly once"),
+            code: z.string().optional().describe("New code. Without symbol and find: the text of a new file"),
+            position: z.enum(["replace", "before", "after", "delete"]).optional().describe("For symbol. Default: replace"),
+          })
+        )
+        .min(1)
+        .max(40),
+      test: z.string().optional().describe("One plain command for the tests that matter, such as npm test -- cart"),
+      testFolder: z.string().optional().describe("Folder in the repository to run it in"),
+    },
+    async ({ repoPath, edits, test, testFolder }) => {
+      const root = path.resolve(repoPath);
+      const folder = path.resolve(root, testFolder ?? ".");
+      if (path.relative(root, folder).startsWith("..") || path.isAbsolute(path.relative(root, folder))) return text("testFolder is outside the repository; nothing was written", true);
+      const result = await changeCode(compiler, root, edits);
+      if (!result.ok) return text(result.error, true);
+      const written = `Written: ${result.written.join("; ")}`;
+      if (!test) return text(written);
+      const run = await runTests(test, folder);
+      return text(`${written}\n${run.text}`, !run.passed);
     }
   );
 

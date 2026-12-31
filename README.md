@@ -98,7 +98,7 @@ node packages/mcp-server/dist/cli.js init --dry-run
 npm run init:mcp
 ```
 
-Code tools: `compile_context`, `expand_symbols`, `file_outline`, `find_symbol`, `find_references`, `edit_symbol`, `rename_symbol`, `route_step` and `inspect_graph`. TypeScript, JavaScript, Python, Java, Go, Rust, C#, PHP, Ruby, Kotlin, Swift, C and C++ are indexed; paths in the root `.gitignore` are left out (`!path` in `.ctxignore` brings one back).
+Code tools: `compile_context`, `expand_symbols`, `file_outline`, `find_symbol`, `find_references`, `change_code`, `edit_symbol`, `rename_symbol`, `route_step` and `inspect_graph`. TypeScript, JavaScript, Python, Java, Go, Rust, C#, PHP, Ruby, Kotlin, Swift, C and C++ are indexed; paths in the root `.gitignore` are left out (`!path` in `.ctxignore` brings one back).
 
 #### Claude Code: set up one project
 ```bash
@@ -109,10 +109,13 @@ node packages/mcp-server/dist/cli.js dashboard <project folder>  # tokens, cost 
 
 `setup` writes only inside that project: `.mcp.json`, a rule block in `CLAUDE.md`, four subagents in `.claude/agents/`, a [panel](#panel-inside-claude) in `.claude/skills/ctx-panel/`, hooks and a [status line](#status-line) in `.claude/settings.local.json` (leave them out with `--no-panel`, `--no-hooks` and `--no-statusline`), and `devbuddy.yml` for the performance tools if there is none.
 
+After three chats in the project, `setup` also names the connectors and plugins it never used and asks whether to switch them off, in this project only. Nothing is switched off without your yes: `--slim` says yes in advance, `--no-slim` leaves the question out, and `slim --undo` takes it back.
+
 | When | What happens |
 |---|---|
 | You send a prompt | A hook adds a hint of about 100 tokens: step, model size, effort, and the likely code. Silent while the project has no code. |
-| Claude explores code | `compile_context` returns the relevant symbols instead of whole files. |
+| Claude explores code | `compile_context` returns the relevant symbols instead of whole files, and with chosen symbols also the tests that go with them. |
+| Claude changes code | `change_code` makes many edits in several files at once, then runs your test command and shows only what failed. If one edit cannot be made, or a file would stop parsing, nothing is written. |
 | Claude edits a whole function | `edit_symbol` takes only the new code and refuses it if the file would stop parsing. It also deletes a function by name, unless something still uses it. |
 | Claude renames something | `rename_symbol` changes the definition, imports and uses in all files (JavaScript, TypeScript, Python), or nothing if a same-named thing makes it unsafe. |
 | A test, build, lint, install, search, file list, container list or log command prints a lot | Passing tests, progress, library frames and repeated lines are dropped; errors are kept; the full text is saved in `~/.ctx-compile/output`. In a script of several commands, search matches are grouped by file, paths by folder, `ls -l` columns are dropped and very long data lines are cut; source code stays exact. Terraform, Pulumi, Ansible, Docker builds, apt, brew, make, rsync, downloads, ping, ps, kubectl, xcodebuild and swift have rules of their own. |
@@ -128,6 +131,8 @@ Model and effort per step (`packages/compiler/src/stepRouter.ts`):
 | 2 | `ctx-builder` | the chat's own | the chat's own | ordinary edits |
 | 3 | `ctx-builder-high` | the chat's own | high | finding causes, wide edits |
 | 4 | `ctx-expert` | opus | high | plans |
+
+Rungs 2 to 4 have a short list of tools, so they start without the text of your connectors, plugins and skills.
 
 An MCP server or hook cannot change the model of the chat you are in; the switch happens when Claude gives a step to one of these subagents. Only searching goes to a smaller model; code is written by the model you chose for the chat. The proxy below switches the model itself, and sends `reasoning_effort` to Gemini 2.5 and later.
 

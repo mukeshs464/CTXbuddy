@@ -142,11 +142,14 @@ async function handleSetupCommand(argv: string[]): Promise<void> {
   let hooks = true;
   let statusLine = true;
   let panel = true;
+  let slim: "ask" | "yes" | "no" = "ask";
   for (const a of argv) {
     if (a === "--dry-run") dryRun = true;
     else if (a === "--no-hooks") hooks = false;
     else if (a === "--no-statusline") statusLine = false;
     else if (a === "--no-panel") panel = false;
+    else if (a === "--slim") slim = "yes";
+    else if (a === "--no-slim") slim = "no";
     else if (!a.startsWith("-")) repo = a;
     else throw new Error(`setup: unexpected argument ${a}`);
   }
@@ -158,7 +161,41 @@ async function handleSetupCommand(argv: string[]): Promise<void> {
     for (const n of c.notes ?? []) console.log(`    check: ${n}`);
   }
   console.log("Open a new Claude Code chat in this folder and approve the ctx-compile server when asked.");
-  console.log(`After your first chats: ctx-compile slim "${path.resolve(repo)}" shows which connectors and plugins it never uses.`);
+  if (slim !== "no") await offerSlim(path.resolve(repo), slim === "yes" && !dryRun, dryRun);
+}
+
+/** With fewer chats than this, "never used" says little. */
+const ENOUGH_CHATS = 3;
+
+/** At the end of setup: what this project never uses, switched off only when the user says so. */
+async function offerSlim(root: string, yes: boolean, dryRun: boolean): Promise<void> {
+  const later = `ctx-compile slim "${root}"`;
+  const { audit } = await import("./audit.js");
+  const data = await audit(root, 30).catch(() => null);
+  const chats = data?.chats.filter((c) => !/[\\/]subagents[\\/]/.test(c.file)).length ?? 0;
+  if (!data || chats < ENOUGH_CHATS) {
+    console.log(`After ${ENOUGH_CHATS} chats here, ${later} shows which connectors and plugins this project never uses.`);
+    return;
+  }
+  const off = data.parts.filter((p) => p.advice === "off");
+  if (off.length === 0) return;
+  const tokens = Math.round(off.reduce((sum, p) => sum + p.tokens, 0) * data.scale);
+  console.log(`\nNever used in ${chats} chats here, but sent with every request (about ${tokens.toLocaleString("en-US")} of ${data.newestFirst.toLocaleString("en-US")} tokens):`);
+  console.log(`  ${off.map((p) => p.name).join(", ")}`);
+  let go = yes;
+  if (!yes && !dryRun && process.stdin.isTTY && process.stdout.isTTY) {
+    const { createInterface } = await import("node:readline/promises");
+    const ask = createInterface({ input: process.stdin, output: process.stdout });
+    go = /^y(?:es)?$/i.test((await ask.question("Switch these off in this project only? [y/N] ")).trim());
+    ask.close();
+  }
+  if (!go) {
+    console.log(`Nothing was switched off. To do it later: ${later} --apply   (--keep "Gmail" leaves some on)`);
+    return;
+  }
+  const [{ switchOff }, os] = await Promise.all([import("./startup.js"), import("node:os")]);
+  await switchOff(root, off, os.homedir(), data.newestFirst);
+  console.log(`Switched off in this project only. Take it back with: ${later} --undo`);
 }
 
 /** `ctx-compile start-app` / `test-app`: run by DevBuddy in each copy of the project. */
@@ -438,7 +475,7 @@ async function main(): Promise<void> {
       [
         "Usage:",
         '  ctx-compile --repo <path> --task "<coding task>" [--budget 4000] [--json]',
-        "  ctx-compile setup [project folder] [--dry-run] [--no-hooks] [--no-statusline] [--no-panel]",
+        "  ctx-compile setup [project folder] [--dry-run] [--no-hooks] [--no-statusline] [--no-panel] [--slim | --no-slim]",
         "  ctx-compile doctor [project folder]",
         "  ctx-compile dashboard [project folder] [--no-open]",
         "  ctx-compile report [--repo <path>] [--days 7] [--by day|week|month|window] [--json]",

@@ -204,6 +204,8 @@ test("setup keeps the project's own settings, is repeatable, and covers every ru
   // Code is written by the chat's own model.
   assert.match(await read(".claude/agents/ctx-builder.md"), /\nmodel: inherit\n(?!effort)/);
   assert.match(await read(".claude/agents/ctx-builder-high.md"), /\nmodel: inherit\neffort: high\n/);
+  // A helper without a list of tools starts with the text of everything the user has connected.
+  for (const { agent } of RUNGS.slice(1)) assert.match(await read(`.claude/agents/${agent}.md`), /\ntools: .*Edit, Write, Bash.*change_code/);
   assert.match(await read("CLAUDE.md"), /read any file it leaves out/);
   assert.match(await read("CLAUDE.md"), /Never give code to write to a weaker model/);
 

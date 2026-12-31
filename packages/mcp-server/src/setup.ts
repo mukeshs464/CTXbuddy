@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
+import { hasBash } from "./runCommand.js";
 import { ContextCompiler } from "@ctx-compile/compiler";
 import { RUNGS, type StepTier } from "@ctx-compile/compiler/steps";
 import { resolveMcpServerDistPath } from "./init.js";
@@ -18,7 +19,7 @@ const CLAUDE_MD_BLOCK = `${START}
 ## Token rules (CTXbuddy)
 - Before reading or searching code, call \`compile_context\` with the task, \`hints\` (4 to 8 words you expect in the names of the code), and \`exclude\` symbols this chat already shows. If it answers with a list of places, call it again with every one the task may touch in \`focusSymbols\`. One more symbol: \`expand_symbols\`. A file's shape: \`file_outline\`. Where it is: \`find_symbol\`. Who uses it: \`find_references\`.
 - A packet is a start, not a limit: read any file it leaves out, and a function in full before you change it.
-- Change a whole function with \`edit_symbol\`, rename with \`rename_symbol\`.
+- Make all edits of a step, with their tests, in one \`change_code\` call: it runs the tests too and shows only what failed. Rename with \`rename_symbol\`.
 - Slow app: \`diagnose\`, fix on a branch, commit, \`prove_fix\`. "Can it handle N users?": \`sustain\`, and repeat its answer as it is.
 - Follow the CTXbuddy hint on subagents; for a later or failed step call \`route_step\`. Never give code to write to a weaker model or lower effort than this chat has.
 ${END}`;
@@ -31,6 +32,12 @@ const READ_TOOLS = [
     (t) => `mcp__ctx-compile__${t}`
   ),
 ].join(", ");
+
+/**
+ * What writing code needs. A helper without such a list gets the text of every connector, plugin and
+ * skill the user has, and sends it again with each of its requests.
+ */
+const WRITE_TOOLS = [READ_TOOLS, "Edit", "Write", "Bash", ...(hasBash() ? [] : ["PowerShell"]), "mcp__ctx-compile__change_code", "mcp__ctx-compile__rename_symbol"].join(", ");
 
 interface AgentText {
   description: string;
@@ -47,7 +54,7 @@ const CLAUDE_MODELS: Record<StepTier, string> = {
 };
 
 const BUILD =
-  "Call compile_context first. Make the change, run the tests that cover it, and report the files changed and the test result in a few lines.";
+  "Call compile_context first. Then make the change and its tests in one change_code call that also runs the tests that cover it; fix what fails the same way. Do as much as you can in each step. Report the files changed and the test result in a few lines.";
 
 const AGENT_TEXTS: Record<string, AgentText> = {
   "ctx-scout": {
@@ -57,17 +64,20 @@ const AGENT_TEXTS: Record<string, AgentText> = {
     body: "Call compile_context first. Answer with file:line references and short facts. Do not paste whole functions back.",
   },
   "ctx-builder": {
-    description: "Writes code on this chat's model, with a fresh context.",
+    description: "Writes code on this chat's model, with a fresh context and few tools. Give it all it must know from this chat.",
+    tools: WRITE_TOOLS,
     body: BUILD,
   },
   "ctx-builder-high": {
     description:
       "ctx-builder with more effort: causes, wide edits, or after it failed.",
+    tools: WRITE_TOOLS,
     body: BUILD,
   },
   "ctx-expert": {
     description:
       "Plans and hard changes, on a strong model.",
+    tools: WRITE_TOOLS,
     body: `If asked for a plan, call compile_context, then return numbered steps (files, symbols, change, check) and write no code. Otherwise: ${BUILD}`,
   },
 };

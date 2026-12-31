@@ -14,6 +14,7 @@ import type {
   CompileRequest,
   CompileResult,
   GraphSnapshot,
+  SupportedLanguage,
   SymbolNode,
 } from "./types.js";
 
@@ -427,6 +428,10 @@ export class ContextCompiler {
             o.from.endLine <= r.from.endLine
         )
     );
+  }
+
+  hasSyntaxError(source: string, language: SupportedLanguage): Promise<boolean> {
+    return this.parser.hasSyntaxError(source, language);
   }
 
   /**

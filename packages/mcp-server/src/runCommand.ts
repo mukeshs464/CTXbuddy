@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import path from "node:path";
 import { classifyCommand, matchesCommand, printedCommands, type OutputFilter } from "@ctx-compile/compiler/output";
 import { ownFilters } from "./filters.js";
@@ -21,10 +22,42 @@ export function isWrappable(command: string, own: readonly OutputFilter[] = []):
   return kind === "test" || kind === "build" || (kind === "github" && plain.startsWith("gh pr checks"));
 }
 
+/** False only on Windows without Git Bash, where Claude has PowerShell alone. */
+export const hasBash = (): boolean => process.platform !== "win32" || shellFor() !== true;
+
 function shellFor(): string | true {
   // On Windows prefer Git Bash when the caller runs in it, so "./mvnw" works as typed.
   const shell = process.env.SHELL;
-  return shell && /bash(?:\.exe)?$/i.test(shell) && path.isAbsolute(shell) ? shell : true;
+  if (shell && /bash(?:\.exe)?$/i.test(shell) && path.isAbsolute(shell)) return shell;
+  // An MCP server is not started from a shell, but the command was written for one.
+  const gitBash = process.env.CLAUDE_CODE_GIT_BASH_PATH ?? "C:\\Program Files\\Git\\bin\\bash.exe";
+  return process.platform === "win32" && fs.existsSync(gitBash) ? gitBash : true;
+}
+
+/** Runs a command that `isWrappable` accepts, and stops it with all it started when it takes too long. */
+export async function runPlain(command: string, cwd: string, timeoutMs?: number): Promise<{ code: number; raw: string; timedOut: boolean }> {
+  const { spawn, spawnSync } = await import("node:child_process");
+  const chunks: Buffer[] = [];
+  let timedOut = false;
+  const code = await new Promise<number>((resolve) => {
+    const child = spawn(command, { cwd, shell: shellFor(), stdio: ["ignore", "pipe", "pipe"], windowsHide: true, detached: timeoutMs !== undefined && process.platform !== "win32" });
+    const timer = timeoutMs
+      ? setTimeout(() => {
+          timedOut = true;
+          if (process.platform === "win32") spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" });
+          else if (child.pid) process.kill(-child.pid, "SIGKILL");
+        }, timeoutMs)
+      : undefined;
+    child.stdout.on("data", (d: Buffer) => chunks.push(d));
+    child.stderr.on("data", (d: Buffer) => chunks.push(d));
+    const done = (c: number) => (clearTimeout(timer), resolve(c));
+    child.on("error", (err) => {
+      chunks.push(Buffer.from(`${err.message}\n`));
+      done(127);
+    });
+    child.on("close", (c) => done(c ?? 1));
+  });
+  return { code, raw: Buffer.concat(chunks).toString("utf-8"), timedOut };
 }
 
 /**
@@ -38,24 +71,8 @@ export async function runCommand(command: string, tail?: number): Promise<number
     );
     return 2;
   }
-  const { spawn } = await import("node:child_process");
   const shrink = import("./shrink.js"); // loads while the command runs
-  const chunks: Buffer[] = [];
-  const code = await new Promise<number>((resolve) => {
-    const child = spawn(command, {
-      shell: shellFor(),
-      stdio: ["ignore", "pipe", "pipe"],
-      windowsHide: true,
-    });
-    child.stdout.on("data", (d: Buffer) => chunks.push(d));
-    child.stderr.on("data", (d: Buffer) => chunks.push(d));
-    child.on("error", (err) => {
-      chunks.push(Buffer.from(`${err.message}\n`));
-      resolve(127);
-    });
-    child.on("close", (c) => resolve(c ?? 1));
-  });
-  const raw = Buffer.concat(chunks).toString("utf-8");
+  const { code, raw } = await runPlain(command, process.cwd());
   const short = await (await shrink).shrinkOutput(command, raw, process.cwd(), tail).catch(() => null);
   process.stdout.write(`${(short ?? raw).trimEnd()}\n`);
   return code;
