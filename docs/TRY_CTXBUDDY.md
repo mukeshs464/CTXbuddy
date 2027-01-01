@@ -13,6 +13,9 @@ For the first people who test CTXbuddy with Claude Code. It takes ten minutes to
 3. In a project you use every day, type `/ctxbuddy:savings`. It shows where your tokens went before CTXbuddy.
 4. Type `/ctxbuddy:slim`. It names connectors and plugins this project never uses. Nothing is switched off without your yes, and `--undo` takes it back.
 
+5. Only if you want the speed tests: type `/ctxbuddy:devbuddy`. It fetches DevBuddy once (119 MB, needs Java 21 or newer) after your yes, and prepares this project.
+6. `/ctxbuddy:dashboard` shows everything on one page: saved tokens, speed and security.
+
 ## During the week
 
 Work as always. Write down when something was wrong or annoying: Claude got the wrong code, a test result was cut too much, a helper did worse than Claude itself. One line each is enough.

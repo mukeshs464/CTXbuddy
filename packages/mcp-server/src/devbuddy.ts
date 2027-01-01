@@ -10,6 +10,8 @@ import {
   type EvidencePacket,
 } from "@ctx-compile/contract";
 import { raisePriority, realJava } from "./quiet.js";
+import { installedJar, notInstalled } from "./devbuddyInstall.js";
+import { IS_PLUGIN } from "./rules.js";
 
 /**
  * Bridge from the CTX MCP server to DevBuddy (Java). DevBuddy does the measuring and the verdicts;
@@ -26,22 +28,28 @@ export const APPROVAL_FILE = path.join(PERF_DIR, "approval.json");
 const MAX_LINES = 400;
 
 /** This CLI. `ctx-compile` is usually not on the PATH, so messages show a command that runs as it is. */
+export { realJava } from "./quiet.js";
 export const CLI_PATH = path.join(path.dirname(fileURLToPath(import.meta.url)), "cli.js");
 export const cliCommand = (args: string): string => `node "${CLI_PATH}" ${args}`;
+/** What a tool answers when DevBuddy's program is missing. */
+export const noJar = (): string => notInstalled(cliCommand("").trimEnd());
 
 // ---------- jar ----------
 
-/** Where devbuddy-agent.jar is: DEVBUDDY_JAR, else a sibling devbuddy checkout's build output. */
+/** Where devbuddy-agent.jar is: DEVBUDDY_JAR, a devbuddy checkout next to this one, or what `devbuddy install` fetched. */
 export function locateJar(env: NodeJS.ProcessEnv = process.env, extraCandidates: string[] = []): string | null {
   const here = path.dirname(fileURLToPath(import.meta.url));
   const candidates = [
     env.DEVBUDDY_JAR,
     ...extraCandidates,
+    // The plugin is tested with exactly this one; a checkout nearby may be older.
+    IS_PLUGIN ? installedJar() : null,
     // packages/mcp-server/dist -> repo root -> ../devbuddy
     path.resolve(here, "../../../../devbuddy/agent/target/devbuddy-agent.jar"),
     path.resolve(process.cwd(), "../devbuddy/agent/target/devbuddy-agent.jar"),
     // CTXbuddy as a folder inside the DevBuddy repo
     path.resolve(here, "../../../../agent/target/devbuddy-agent.jar"),
+    installedJar(),
   ].filter((c): c is string => !!c && c.trim() !== "");
   for (const c of candidates) {
     try {
@@ -53,15 +61,15 @@ export function locateJar(env: NodeJS.ProcessEnv = process.env, extraCandidates:
   return null;
 }
 
-/** DevBuddy's scanner, which makes the code map prove_fix needs. Built next to the agent jar. */
-export function locateRunnerJar(agentJar: string, env: NodeJS.ProcessEnv = process.env): string | null {
+/** DevBuddy's scanner, which makes the code map prove_fix needs. The agent jar has it inside too. */
+export function locateRunnerJar(agentJar: string, env: NodeJS.ProcessEnv = process.env): string {
   const jar = env.DEVBUDDY_RUNNER_JAR || path.resolve(path.dirname(agentJar), "../../runner/target/devbuddy-runner.jar");
-  return fs.existsSync(jar) ? jar : null;
+  return fs.existsSync(jar) ? jar : agentJar;
 }
 
 /** The scan command that writes the code map with `page` on it. DevBuddy wants the map outside the repo. */
 export function scanArgs(runnerJar: string, repoPath: string, page: string, graph: string): string[] {
-  return ["-jar", runnerJar, "scan", repoPath, "--graph", graph, "--page", normalizePage(page)];
+  return ["-cp", runnerJar, "com.proofix.runner.Main", "scan", repoPath, "--graph", graph, "--page", normalizePage(page)];
 }
 
 /**

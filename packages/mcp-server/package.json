@@ -17,6 +17,10 @@
       "types": "./dist/auditRun.d.ts",
       "default": "./dist/auditRun.js"
     },
+    "./devbuddy": {
+      "types": "./dist/devbuddy.d.ts",
+      "default": "./dist/devbuddy.js"
+    },
     "./security": {
       "types": "./dist/safebuddy/saved.d.ts",
       "default": "./dist/safebuddy/saved.js"

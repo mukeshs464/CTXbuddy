@@ -12,8 +12,9 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { GRAMMAR_FILES } from "../packages/compiler/dist/languages.js";
-import { pluginAgents } from "../packages/mcp-server/dist/setup.js";
+import { CHECK_HOOKS, pluginAgents } from "../packages/mcp-server/dist/setup.js";
 import { PLUGIN } from "../packages/mcp-server/dist/rules.js";
+import { SKILL } from "../packages/mcp-server/dist/checkAppText.js";
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const at = (...p) => path.join(REPO, ...p);
@@ -76,7 +77,7 @@ const licences = [...used].sort().map((name) => {
 write("THIRD_PARTY_LICENSES.txt", `${licences.join(`\n\n${"-".repeat(70)}\n\n`)}\n`);
 
 // ---------- our own code ----------
-const PACKAGES = { "@ctx-compile/compiler": "compiler", "@ctx-compile/contract": "contract" };
+const PACKAGES = Object.fromEntries(["compiler", "contract", "mcp-server", "router"].map((p) => [`@ctx-compile/${p}`, p]));
 /** A library or another package of ours, as a path from the file that asks for it. */
 const paths = {
   name: "paths",
@@ -100,7 +101,7 @@ const paths = {
 };
 const js = (dir) => fs.readdirSync(dir, { recursive: true }).map((f) => path.join(dir, f)).filter((f) => f.endsWith(".js") && !/\.test\.js$|testFolder\.js$/.test(f));
 await esbuild.build({
-  entryPoints: ["compiler", "contract", "mcp-server"].flatMap((p) => js(at("packages", p, "dist"))),
+  entryPoints: Object.values(PACKAGES).flatMap((p) => js(at("packages", p, "dist"))),
   outbase: at("packages"),
   outdir: SERVER,
   bundle: true,
@@ -113,6 +114,10 @@ await esbuild.build({
   plugins: [paths],
 });
 write("server/package.json", { type: "module", private: true });
+// Where DevBuddy's program is and its checksums; `ctx-compile devbuddy install` fetches it.
+fs.copyFileSync(at("packages/mcp-server/devbuddy.json"), path.join(SERVER, "mcp-server/devbuddy.json"));
+if (!fs.existsSync(at("apps/web/dist/index.html"))) throw new Error("Build the dashboard first: npm run build in apps/web");
+fs.cpSync(at("apps/web/dist"), path.join(SERVER, "web"), { recursive: true });
 for (const dir of ["python", "python-guard"]) {
   fs.cpSync(at("packages/mcp-server", dir), path.join(SERVER, "mcp-server", dir), { recursive: true, filter: (f) => !/__pycache__|\.pyc$/.test(f) });
 }
@@ -120,7 +125,7 @@ for (const dir of ["python", "python-guard"]) {
 // ---------- what Claude Code reads ----------
 const ROOT = "${CLAUDE_PLUGIN_ROOT}";
 const DIST = `${ROOT}/server/mcp-server/dist`;
-const about = "Spends fewer tokens: gives Claude the code that matters, makes and tests edits in one step, and starts its helpers small.";
+const about = "Spends fewer tokens: gives Claude the code that matters, makes and tests edits in one step, and starts its helpers small. With DevBuddy, which finds slow pages and proves the fix, and SafeBuddy, which does the same for security holes.";
 write(".claude-plugin/plugin.json", {
   name: PLUGIN,
   version: VERSION,
@@ -136,12 +141,13 @@ write("hooks/hooks.json", {
   hooks: {
     SessionStart: hook(),
     UserPromptSubmit: hook(),
-    PreToolUse: hook("Bash|PowerShell"),
+    PreToolUse: hook(CHECK_HOOKS), // also what may not happen without the person's yes
     PostToolUse: hook("Bash|PowerShell|Read|Grep|Glob|mcp__.*"),
   },
   modules: ["./register.tsx"],
 });
 for (const [file, text] of Object.entries(pluginAgents())) write(`agents/${file}`, text);
+write("skills/check-my-app/SKILL.md", SKILL.replace("<!-- written by ctx-compile setup -->\n\n", ""));
 // The card above the message box keeps its values under the plugin's name.
 const PANEL = at("packages/mcp-server/claude-panel");
 for (const file of ["hooks/register.tsx", "hooks/view.tsx", "hooks/numbers.ts", "hooks/packet.ts", "types/index.d.ts"]) {
@@ -154,7 +160,7 @@ fs.mkdirSync(at(".claude-plugin"), { recursive: true });
 fs.writeFileSync(at(".claude-plugin/marketplace.json"), `${JSON.stringify({ name: PLUGIN, owner: { name: "CTXbuddy" }, metadata: { description: "CTXbuddy for Claude Code" }, plugins: [{ name: PLUGIN, source: "./plugin", description: about }] }, null, 2)}\n`);
 
 /** A name that a library does not export stops the file that asks for it, so look before anyone installs it. */
-for (const file of js(path.join(SERVER, "mcp-server")).concat(js(path.join(SERVER, "compiler")), js(path.join(SERVER, "contract")))) {
+for (const file of Object.values(PACKAGES).flatMap((p) => js(path.join(SERVER, p)))) {
   for (const [, names, from] of fs.readFileSync(file, "utf-8").matchAll(/^import \{([^}]+)\} from "([^"]*\/vendor\/[^"]+)"/gm)) {
     const library = await import(pathToFileURL(path.resolve(path.dirname(file), from)).href);
     for (const name of names.split(",").map((n) => n.trim().split(/\s+as\s+/)[0])) if (!(name in library)) throw new Error(`${path.basename(file)}: ${from} has no ${name}`);

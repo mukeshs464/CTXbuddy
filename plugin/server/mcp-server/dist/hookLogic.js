@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { agentName, IS_PLUGIN, RULES, RULES_START } from "./rules.js";
-var HOOK_PATH = fileURLToPath(new URL("./hook.js", import.meta.url)), MAX_HINT_SYMBOLS = 6, MATCHED_PATH = /^(?:[A-Za-z]:)?[^:\n]+(?=[:-]\d+[:-])/gm, DIRECT_ORDER = new RegExp([
+var HOOK_PATH = fileURLToPath(new URL("./hook.js", import.meta.url)), MAX_HINT_SYMBOLS = 6, CHECK_TOOL = /^mcp__.+__check_app/, STARTS_CHECK = /\bconsistency["'`]*\s+["'`]*(?:check|try|normal)\b|\bremembered\.json|[\\/]checks[\\/]check-(?:try|run)-/i, WRITES_FILE = /^(?:Write|Edit|MultiEdit|NotebookEdit)$/, MATCHED_PATH = /^(?:[A-Za-z]:)?[^:\n]+(?=[:-]\d+[:-])/gm, DIRECT_ORDER = new RegExp([
   String.raw`\b(?:compile_context|expand_symbols|file_outline|find_references|find_symbol|change_code|edit_symbol|rename_symbol|route_step|diagnose tool|sustain tool|prove_fix|job_status|read_evidence)\b`,
   String.raw`^\s*(?:run|execute)?:?\s*[\x60$>]?\s*(?:node|npm|npx|pnpm|yarn|git|docker|python3?|pip|java|mvnw?|curl|cd|ls)\s+(?:-|"|\S*[./\\]\S|(?:run|test|start|build|install|ci|status|log|diff|add|commit|push|pull|checkout|clone|compose|ps)\b)`
 ].join("|"), "i");
@@ -65,9 +65,24 @@ async function promptHint(prompt, cwd, log) {
   ].join(`
 `);
 }
-var textOf = (file) => fs.readFile(file, "utf-8").catch(() => ""), hasOwnHooks = async (cwd) => /mcp-server[\\/]+dist[\\/]+hook\.js/.test(await textOf(path.join(cwd, ".claude", "settings.local.json")));
+var textOf = (file) => fs.readFile(file, "utf-8").catch(() => ""), hasOwnHooks = async (cwd) => /mcp-server[\\/]+dist[\\/]+hook\.js/.test(await textOf(path.join(cwd, ".claude", "settings.local.json"))), deny = (why) => ({
+  hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: why }
+});
 async function handleHook(input) {
   let event = input.hook_event_name, cwd = input.cwd ?? process.cwd();
+  if (event === "PreToolUse") {
+    let tool = input.tool_name ?? "";
+    if (WRITES_FILE.test(tool)) {
+      let file = input.tool_input?.file_path ?? input.tool_input?.notebook_path;
+      if (typeof file != "string")
+        return null;
+      let { keptFile } = await import("./askPerson.js");
+      return keptFile(path.resolve(cwd, file)) ? deny("This file belongs to DevBuddy's question to the person, so Claude can't change it.") : null;
+    }
+    let command2 = input.tool_input?.command;
+    if (typeof command2 == "string" && STARTS_CHECK.test(command2))
+      return deny("A check of the app needs a yes on DevBuddy's page, so it can't be started, and its files can't be changed, from here. Use DevBuddy's check_app tools, or let the person run this command in their own terminal.");
+  }
   if (IS_PLUGIN && await hasOwnHooks(cwd))
     return null;
   if (event === "UserPromptSubmit") {
@@ -98,7 +113,10 @@ async function handleHook(input) {
   return null;
 }
 async function afterTool(input, cwd) {
-  let tool = input.tool_name ?? "", response = input.tool_response;
+  let tool = input.tool_name ?? "";
+  if (CHECK_TOOL.test(tool))
+    return null;
+  let response = input.tool_response;
   if (!response || typeof response != "object")
     return null;
   let { shrinkFile, shrinkResult } = await import("./shrink.js"), call = { tool, input: input.tool_input ?? {}, cwd, session: input.session_id, agent: input.agent_id }, answer = (updatedToolOutput, additionalContext) => ({
@@ -133,6 +151,7 @@ async function afterTool(input, cwd) {
   return text === null ? null : answer({ ...response, stdout: text });
 }
 export {
+  STARTS_CHECK,
   buildIndex,
   chatSize,
   handleHook

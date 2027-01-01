@@ -25,6 +25,11 @@ type HookOutput = { hookSpecificOutput: Record<string, unknown> } | null;
 
 const HOOK_PATH = fileURLToPath(new URL("./hook.js", import.meta.url));
 const MAX_HINT_SYMBOLS = 6;
+/** DevBuddy's tools for "check my app". */
+const CHECK_TOOL = /^mcp__.+__check_app/;
+/** `devbuddy consistency check`, also with the jar: "y" could be piped into it. What is normal, only the page says. */
+export const STARTS_CHECK = /\bconsistency["'`]*\s+["'`]*(?:check|try|normal)\b|\bremembered\.json|[\\/]checks[\\/]check-(?:try|run)-/i;
+const WRITES_FILE = /^(?:Write|Edit|MultiEdit|NotebookEdit)$/;
 /** The path in front of a match; the code after it keeps its backslashes. */
 const MATCHED_PATH = /^(?:[A-Za-z]:)?[^:\n]+(?=[:-]\d+[:-])/gm;
 
@@ -111,11 +116,30 @@ const textOf = (file: string) => fs.readFile(file, "utf-8").catch(() => "");
 
 /** `ctx-compile setup` gave this project hooks of its own, which do the same as the plugin's. */
 const hasOwnHooks = async (cwd: string) => /mcp-server[\\/]+dist[\\/]+hook\.js/.test(await textOf(path.join(cwd, ".claude", "settings.local.json")));
+const deny = (why: string): HookOutput => ({
+  hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: why },
+});
 
 export async function handleHook(input: HookInput): Promise<HookOutput> {
   const event = input.hook_event_name;
   const cwd = input.cwd ?? process.cwd();
-  if (IS_PLUGIN && (await hasOwnHooks(cwd))) return null;
+  // First of all, before anything can return: what must not happen without the person.
+  if (event === "PreToolUse") {
+    const tool = input.tool_name ?? "";
+    if (WRITES_FILE.test(tool)) {
+      const file = input.tool_input?.file_path ?? input.tool_input?.notebook_path;
+      if (typeof file !== "string") return null;
+      const { keptFile } = await import("./askPerson.js");
+      return keptFile(path.resolve(cwd, file)) ? deny("This file belongs to DevBuddy's question to the person, so Claude can't change it.") : null;
+    }
+    const command = input.tool_input?.command;
+    if (typeof command === "string" && STARTS_CHECK.test(command)) {
+      return deny(
+        "A check of the app needs a yes on DevBuddy's page, so it can't be started, and its files can't be changed, from here. Use DevBuddy's check_app tools, or let the person run this command in their own terminal."
+      );
+    }
+  }
+  if (IS_PLUGIN && (await hasOwnHooks(cwd))) return null; // its own hooks may be older, so only after the check above
 
   if (event === "UserPromptSubmit") {
     const hint = await promptHint(input.prompt ?? "", cwd, input.transcript_path);
@@ -157,6 +181,8 @@ export async function handleHook(input: HookInput): Promise<HookOutput> {
 /** The answer of a tool, in the same shape as Claude Code gave it, with less in it. */
 async function afterTool(input: HookInput, cwd: string): Promise<HookOutput> {
   const tool = input.tool_name ?? "";
+  // What was not tested, not watched or hidden must reach the person: nothing of it is left out.
+  if (CHECK_TOOL.test(tool)) return null;
   const response = input.tool_response as Record<string, unknown> | unknown[] | null;
   if (!response || typeof response !== "object") return null;
   const { shrinkFile, shrinkResult } = await import("./shrink.js");

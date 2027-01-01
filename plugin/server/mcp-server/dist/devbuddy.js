@@ -7,16 +7,22 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { packetsFromRateReport, parseEvidencePacket } from "../../contract/dist/index.js";
 import { raisePriority, realJava } from "./quiet.js";
-var PERF_DIR = ".perf", EVIDENCE_DIR = path.join(PERF_DIR, "evidence"), APPROVAL_FILE = path.join(PERF_DIR, "approval.json"), MAX_LINES = 400, CLI_PATH = path.join(path.dirname(fileURLToPath(import.meta.url)), "cli.js"), cliCommand = (args) => `node "${CLI_PATH}" ${args}`;
+import { installedJar, notInstalled } from "./devbuddyInstall.js";
+import { IS_PLUGIN } from "./rules.js";
+import { realJava as realJava2 } from "./quiet.js";
+var PERF_DIR = ".perf", EVIDENCE_DIR = path.join(PERF_DIR, "evidence"), APPROVAL_FILE = path.join(PERF_DIR, "approval.json"), MAX_LINES = 400, CLI_PATH = path.join(path.dirname(fileURLToPath(import.meta.url)), "cli.js"), cliCommand = (args) => `node "${CLI_PATH}" ${args}`, noJar = () => notInstalled(cliCommand("").trimEnd());
 function locateJar(env = process.env, extraCandidates = []) {
   let here = path.dirname(fileURLToPath(import.meta.url)), candidates = [
     env.DEVBUDDY_JAR,
     ...extraCandidates,
+    // The plugin is tested with exactly this one; a checkout nearby may be older.
+    IS_PLUGIN ? installedJar() : null,
     // packages/mcp-server/dist -> repo root -> ../devbuddy
     path.resolve(here, "../../../../devbuddy/agent/target/devbuddy-agent.jar"),
     path.resolve(process.cwd(), "../devbuddy/agent/target/devbuddy-agent.jar"),
     // CTXbuddy as a folder inside the DevBuddy repo
-    path.resolve(here, "../../../../agent/target/devbuddy-agent.jar")
+    path.resolve(here, "../../../../agent/target/devbuddy-agent.jar"),
+    installedJar()
   ].filter((c) => !!c && c.trim() !== "");
   for (let c of candidates)
     try {
@@ -28,10 +34,10 @@ function locateJar(env = process.env, extraCandidates = []) {
 }
 function locateRunnerJar(agentJar, env = process.env) {
   let jar = env.DEVBUDDY_RUNNER_JAR || path.resolve(path.dirname(agentJar), "../../runner/target/devbuddy-runner.jar");
-  return fs.existsSync(jar) ? jar : null;
+  return fs.existsSync(jar) ? jar : agentJar;
 }
 function scanArgs(runnerJar, repoPath, page, graph) {
-  return ["-jar", runnerJar, "scan", repoPath, "--graph", graph, "--page", normalizePage(page)];
+  return ["-cp", runnerJar, "com.proofix.runner.Main", "scan", repoPath, "--graph", graph, "--page", normalizePage(page)];
 }
 function ensurePerfDir(repoPath, sub) {
   let root = path.join(repoPath, PERF_DIR);
@@ -296,12 +302,14 @@ export {
   isSafeRef,
   locateJar,
   locateRunnerJar,
+  noJar,
   normalizePage,
   packetWarnings,
   pageMatches,
   proveArgs,
   readApproval,
   readEvidence,
+  realJava2 as realJava,
   scanArgs,
   slug,
   sustainArgs,

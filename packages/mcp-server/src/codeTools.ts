@@ -1,5 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import path from "node:path";
+import { keptFile } from "./askPerson.js";
+import { STARTS_CHECK } from "./hookLogic.js";
 import { agentName } from "./rules.js";
 import { changeCode, routeStep, type ContextCompiler, type SymbolNode } from "@ctx-compile/compiler";
 import { z } from "zod";
@@ -148,6 +150,9 @@ export function registerCodeTools(server: McpServer, compiler: ContextCompiler):
       const root = path.resolve(repoPath);
       const folder = path.resolve(root, testFolder ?? ".");
       if (path.relative(root, folder).startsWith("..") || path.isAbsolute(path.relative(root, folder))) return text("testFolder is outside the repository; nothing was written", true);
+      // The same two things that the hook keeps from Claude's own tools.
+      if (test && STARTS_CHECK.test(test)) return text("A check of the app needs a yes on DevBuddy's page; use the check_app tools. Nothing was written.", true);
+      if (edits.some((e) => e.filePath && keptFile(path.resolve(root, e.filePath)))) return text("This file belongs to DevBuddy's question to the person. Nothing was written.", true);
       const result = await changeCode(compiler, root, edits);
       if (!result.ok) return text(result.error, true);
       const written = `Written: ${result.written.join("; ")}`;

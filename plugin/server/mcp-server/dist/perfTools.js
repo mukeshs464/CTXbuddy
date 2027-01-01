@@ -5,13 +5,13 @@ import fs from "node:fs";
 import path from "node:path";
 import { ContextCompiler } from "../../compiler/dist/index.js";
 import { z } from "../../vendor/zod.js";
-import { appCommand, configForRun, readAppConfig } from "./appConfig.js";
-import { addNote, askToApprove, checkApproval, CLI_PATH, diagnoseArgs, ensurePerfDir, JobManager, locateJar, locateRunnerJar, normalizePage, packetWarnings, proveArgs, readEvidence, scanArgs, sustainArgs, writeDiagnosisPackets } from "./devbuddy.js";
+import { appCommand, configForRun, readAppConfig, sampleAddress } from "./appConfig.js";
+import { addNote, askToApprove, checkApproval, CLI_PATH, diagnoseArgs, ensurePerfDir, JobManager, locateJar, locateRunnerJar, noJar, normalizePage, packetWarnings, proveArgs, readEvidence, scanArgs, sustainArgs, writeDiagnosisPackets } from "./devbuddy.js";
 import { copyAt, proofBase } from "./proofBase.js";
 import { waitForQuiet } from "./quiet.js";
 import { storeDir } from "./store.js";
 import { explainPackets } from "./traceRun.js";
-var text = (t, isError = !1) => ({ content: [{ type: "text", text: t }], ...isError ? { isError } : {} }), NO_JAR = "DevBuddy is not built. Set DEVBUDDY_JAR to devbuddy-agent.jar, or build it next to this repo: `runner/mvnw -f runner/pom.xml install && agent/mvnw -f agent/pom.xml package` in ../devbuddy.";
+var text = (t, isError = !1) => ({ content: [{ type: "text", text: t }], ...isError ? { isError } : {} });
 function shortPacket(p) {
   let load = (l) => `${l.users !== void 0 ? `${l.users} users` : `${l.ratePerSecond}/s`}: p95 ${l.p95Ms} ms${l.errors ? `, ${l.errors} of ${l.requests} failed` : ""}`, { schemaVersion: _v, runId: _r, producer: _p, repo: _repo, createdAt: _c, endpoint, levels, ...rest } = p;
   return { page: `${endpoint.method} ${endpoint.path}`, ...levels ? { load: levels.map(load) } : {}, ...rest };
@@ -57,7 +57,7 @@ function registerPerfTools(server, jobs = new JobManager(void 0, void 0, void 0,
   }, async ({ repoPath, endpoint, users, targetP95Ms, configPath }) => {
     let jar = jarFinder();
     if (!jar)
-      return text(NO_JAR, !0);
+      return text(noJar(), !0);
     let page = normalizePage(endpoint);
     if (!page.startsWith("GET "))
       return text(`${page} may create or change data on every request, so only GET pages can be tested this way.`, !0);
@@ -80,7 +80,7 @@ function registerPerfTools(server, jobs = new JobManager(void 0, void 0, void 0,
   }, async ({ repoPath, configPath, users }) => {
     let jar = jarFinder();
     if (!jar)
-      return text(NO_JAR, !0);
+      return text(noJar(), !0);
     let refusal = await diagnoseApproval(repoPath);
     if (refusal)
       return text(refusal, !0);
@@ -101,7 +101,7 @@ function registerPerfTools(server, jobs = new JobManager(void 0, void 0, void 0,
     return text(JSON.stringify({ jobId: job.id, state: job.state, poll: "job_status" }));
   }), server.tool("prove_fix", "Prove a fix with DevBuddy (steps through 10, 25, 50 and 100 users; DevBuddy's --prove has no option to change that yet): builds the before and after (git ref) in separate worktrees, runs the tests and the same step-up load on both, compares responses (values, row counts, order) and returns a code-computed verdict: PROVEN, IMPROVED, NO REAL CHANGE, WORSE or BROKE SOMETHING. The rest is read from devbuddy.yml, so repoPath, endpoint and ref are enough. It compares with the open commit or, when the fix itself is open, the commit where it left the main branch, so there is no need to switch branches. The code map and the packages of each copy are made automatically. Background job; poll job_status. Needs an approval covering the endpoint and a folder without uncommitted changes.", {
     repoPath: z.string().describe("Absolute path to the app's repository"),
-    endpoint: z.string().describe('The page to prove, like "POST /checkout"'),
+    endpoint: z.string().describe('The page to prove, like "POST /checkout" or "GET /orders/{id}"; the id comes from samples in devbuddy.yml'),
     ref: z.string().describe("Branch or commit with the fix, like fix/batch-query"),
     base: z.string().optional().describe("Branch or commit to compare with; only needed when the default is not the version you want"),
     configPath: z.string().default("devbuddy.yml").describe("DevBuddy config, relative to repoPath"),
@@ -116,7 +116,7 @@ function registerPerfTools(server, jobs = new JobManager(void 0, void 0, void 0,
   }, async (input) => {
     let jar = jarFinder();
     if (!jar)
-      return text(NO_JAR, !0);
+      return text(noJar(), !0);
     let cfg = null;
     try {
       cfg = readAppConfig(path.resolve(input.repoPath, input.configPath));
@@ -139,15 +139,18 @@ function registerPerfTools(server, jobs = new JobManager(void 0, void 0, void 0,
       }
       bodyFile = path.join(ensurePerfDir(input.repoPath, "bodies"), `${Date.now()}.json`), fs.writeFileSync(bodyFile, input.body, "utf-8");
     }
+    if (page.includes("{")) {
+      let address = sampleAddress({ samples: cfg?.samples ?? {} }, page);
+      if (!address)
+        return text(`${page} needs an id that exists. Put it under pages in devbuddy.yml, like samples: {id: "7"}, or give the endpoint with the id in it.`, !0);
+      page = `${page.slice(0, page.indexOf(" "))} ${address}`;
+    }
     let args, prepare, before, copy;
     try {
       let dirty = input.graph ? null : uncommitted(input.repoPath);
       if (dirty)
         return text(dirty, !0);
-      let runner = input.graph ? null : locateRunnerJar(jar);
-      if (!input.graph && !runner)
-        return text(NO_JAR.replace("devbuddy-agent.jar", "devbuddy-agent.jar (and DEVBUDDY_RUNNER_JAR)"), !0);
-      let graph = input.graph ?? graphFile(input.repoPath);
+      let runner = input.graph ? null : locateRunnerJar(jar), graph = input.graph ?? graphFile(input.repoPath);
       prepare = runner ? scanArgs(runner, path.resolve(input.repoPath), page, graph) : void 0, args = proveArgs(jar, {
         repoPath: input.repoPath,
         ref: input.ref,

@@ -3,8 +3,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { CLI_PATH } from "./devbuddy.js";
 import { portFree } from "./doctor.js";
+import { IS_PLUGIN } from "./rules.js";
+import { storeDir } from "./store.js";
 
 const FIRST_PORT = 4100;
+/** In the plugin, where the router and the built page are next to this package. */
+const SERVER = path.resolve(path.dirname(CLI_PATH), "..", "..");
 
 function openBrowser(url: string): void {
   const [cmd, args] =
@@ -18,8 +22,8 @@ function openBrowser(url: string): void {
 export async function runDashboard(repo: string, open = true): Promise<number> {
   const root = path.resolve(path.dirname(CLI_PATH), "..", "..", "..");
   const webApp = path.join(root, "apps", "web");
-  const webDir = path.join(webApp, "dist");
-  const server = path.join(root, "packages", "router", "dist", "cli.js");
+  const webDir = IS_PLUGIN ? path.join(SERVER, "web") : path.join(webApp, "dist");
+  const server = IS_PLUGIN ? path.join(SERVER, "router", "dist", "cli.js") : path.join(root, "packages", "router", "dist", "cli.js");
   const npm = (args: string, cwd: string) => {
     if (spawnSync(`npm ${args}`, { cwd, stdio: "inherit", shell: true }).status !== 0) throw new Error(`npm ${args} failed in ${cwd}`);
   };
@@ -32,8 +36,10 @@ export async function runDashboard(repo: string, open = true): Promise<number> {
   let port = FIRST_PORT;
   while (!(await portFree(port))) if (++port > FIRST_PORT + 20) throw new Error(`No free port from ${FIRST_PORT} to ${port}`);
   const url = `http://127.0.0.1:${port}/#project`;
+  // The server keeps its own numbers in the folder it runs in; that should not be the user's project.
+  if (IS_PLUGIN) fs.mkdirSync(storeDir(), { recursive: true });
   const child = spawn(process.execPath, [server], {
-    cwd: root,
+    cwd: IS_PLUGIN ? storeDir() : root,
     stdio: ["ignore", "ignore", "inherit"],
     env: { ...process.env, PORT: String(port), HOST: "127.0.0.1", CTX_COMPILE_REPO: path.resolve(repo), CTX_WEB_DIR: webDir },
   });

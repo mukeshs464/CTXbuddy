@@ -1,10 +1,7 @@
-import { createRequire } from "node:module";
 import path from "node:path";
 import Parser from "web-tree-sitter";
-import { GRAMMAR_FILES, type SupportedLanguage } from "@ctx-compile/compiler";
+import { GRAMMAR_FILES, grammarDir, type SupportedLanguage } from "@ctx-compile/compiler";
 import type { SyntaxErrorDetail, VerificationResult } from "./types.js";
-
-const require = createRequire(import.meta.url);
 
 type SyntaxNode = Parser.SyntaxNode;
 
@@ -85,10 +82,7 @@ async function loadGrammar(lang: SupportedLanguage): Promise<Parser.Language> {
   const cached = sharedLanguages.get(lang);
   if (cached) return cached;
 
-  const wasmsPkgDir = path.dirname(
-    require.resolve("tree-sitter-wasms/package.json")
-  );
-  const wasmPath = path.join(wasmsPkgDir, "out", GRAMMAR_FILES[lang]);
+  const wasmPath = path.join(grammarDir(), GRAMMAR_FILES[lang]);
   const loaded = await Parser.Language.load(wasmPath);
   sharedLanguages.set(lang, loaded);
   return loaded;

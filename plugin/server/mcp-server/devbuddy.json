@@ -1,0 +1,25 @@
+{
+  "commit": "287c37e",
+  "files": 103812,
+  "unpacked": {
+    "size": 705497082,
+    "sha256": "3d98eaaab08fd6692a2f53c406d2f4f28bd5dc1705771324bd0a12fd5549eebf"
+  },
+  "parts": [
+    {
+      "name": "devbuddy-287c37e-1.bin",
+      "size": 45006848,
+      "sha256": "be0a4721922256f75c609d734f2f809093fbc9fa22261cfa9c000b825aebe13c"
+    },
+    {
+      "name": "devbuddy-287c37e-2.bin",
+      "size": 45006848,
+      "sha256": "d745364754d4dbcd52f213aa286c0db70cb7e4f1a7ae4b014251b5d6cc25095e"
+    },
+    {
+      "name": "devbuddy-287c37e-3.bin",
+      "size": 28535817,
+      "sha256": "a0f104c2ceec4cf92f6e24b5dd6fee14d50d99d3248358cd4656e21eec49ed88"
+    }
+  ]
+}

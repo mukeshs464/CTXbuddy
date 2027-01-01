@@ -19,7 +19,7 @@ import type {
 const require = createRequire(import.meta.url);
 
 /** The plugin has no node_modules; its grammars are next to its code. */
-const grammarDir = (): string =>
+export const grammarDir = (): string =>
   process.env.CTXBUDDY_PLUGIN === "1"
     ? fileURLToPath(new URL("../../grammars/", import.meta.url))
     : path.join(path.dirname(require.resolve("tree-sitter-wasms/package.json")), "out");

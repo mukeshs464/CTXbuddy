@@ -10,7 +10,7 @@
     {
       "name": "ctxbuddy",
       "source": "./plugin",
-      "description": "Spends fewer tokens: gives Claude the code that matters, makes and tests edits in one step, and starts its helpers small."
+      "description": "Spends fewer tokens: gives Claude the code that matters, makes and tests edits in one step, and starts its helpers small. With DevBuddy, which finds slow pages and proves the fix, and SafeBuddy, which does the same for security holes."
     }
   ]
 }

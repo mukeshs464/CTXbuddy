@@ -8,6 +8,7 @@ import { z } from "../../vendor/zod.js";
 import { capFormattedPacket, defaultMaxChars } from "./packetCap.js";
 import { registerCodeTools } from "./codeTools.js";
 import { registerPerfTools } from "./perfTools.js";
+import { registerCheckAppTools } from "./checkApp.js";
 import { registerSecurityTools } from "./safebuddy/tools.js";
 var compiler = new ContextCompiler({ diskCache: !0 }), server = new McpServer({
   name: "ctx-compile",
@@ -139,6 +140,7 @@ server.tool("inspect_graph", "Inspect the codebase AST dependency graph, complex
 });
 registerCodeTools(server, compiler);
 registerSecurityTools(server, registerPerfTools(server, void 0, void 0, compiler), compiler);
+registerCheckAppTools(server);
 server.registerPrompt("compile_for_task", {
   title: "Compile AST Context for Task",
   description: "Compile a minimal, multi-resolution AST context packet and inject it directly into your coding agent chat (zero copy-paste).",

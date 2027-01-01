@@ -70,7 +70,7 @@ var list = (v) => Array.isArray(v) ? v.map(String) : typeof v == "string" ? [v] 
 function readSafeConfig(repoPath, name = CONFIG_NAME) {
   let file = path.resolve(repoPath, name);
   if (!fs.existsSync(file))
-    throw new Error(`${file} does not exist. SafeBuddy needs test users and a test database; see docs/SAFEBUDDY.md for an example.`);
+    throw new Error(`${file} does not exist. SafeBuddy needs test users and a test database; see https://github.com/mukeshs464/CTXbuddy/blob/main/docs/SAFEBUDDY.md for an example.`);
   let root;
   try {
     let parsed = parse(fs.readFileSync(file, "utf-8"));

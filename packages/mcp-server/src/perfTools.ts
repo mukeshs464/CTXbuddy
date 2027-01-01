@@ -6,7 +6,7 @@ import { ContextCompiler } from "@ctx-compile/compiler";
 import type { EvidencePacket } from "@ctx-compile/contract";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { appCommand, configForRun, readAppConfig, type AppConfig } from "./appConfig.js";
+import { appCommand, configForRun, readAppConfig, sampleAddress, type AppConfig } from "./appConfig.js";
 import {
   addNote,
   askToApprove,
@@ -17,6 +17,7 @@ import {
   JobManager,
   locateJar,
   locateRunnerJar,
+  noJar,
   normalizePage,
   packetWarnings,
   proveArgs,
@@ -34,9 +35,6 @@ import { explainPackets } from "./traceRun.js";
 type Text = { content: { type: "text"; text: string }[]; isError?: boolean };
 const text = (t: string, isError = false): Text => ({ content: [{ type: "text", text: t }], ...(isError ? { isError } : {}) });
 
-const NO_JAR =
-  "DevBuddy is not built. Set DEVBUDDY_JAR to devbuddy-agent.jar, or build it next to this repo: " +
-  "`runner/mvnw -f runner/pom.xml install && agent/mvnw -f agent/pom.xml package` in ../devbuddy.";
 
 /** The parts of a packet a reader needs; the file in .perf/evidence has all of it. */
 export function shortPacket(p: EvidencePacket) {
@@ -103,7 +101,7 @@ export function registerPerfTools(
     },
     async ({ repoPath, endpoint, users, targetP95Ms, configPath }) => {
       const jar = jarFinder();
-      if (!jar) return text(NO_JAR, true);
+      if (!jar) return text(noJar(), true);
       const page = normalizePage(endpoint);
       if (!page.startsWith("GET ")) return text(`${page} may create or change data on every request, so only GET pages can be tested this way.`, true);
       if (/[{}<>]|\/:/.test(page)) return text(`Give a real address instead of ${page}, for example with an id that exists.`, true);
@@ -136,7 +134,7 @@ export function registerPerfTools(
     },
     async ({ repoPath, configPath, users }) => {
       const jar = jarFinder();
-      if (!jar) return text(NO_JAR, true);
+      if (!jar) return text(noJar(), true);
       const refusal = await diagnoseApproval(repoPath);
       if (refusal) return text(refusal, true);
       const runId = `diag-${new Date().toISOString().replace(/[-:]/g, "").replace(/\..*$/, "")}`;
@@ -168,7 +166,7 @@ export function registerPerfTools(
     "Prove a fix with DevBuddy (steps through 10, 25, 50 and 100 users; DevBuddy's --prove has no option to change that yet): builds the before and after (git ref) in separate worktrees, runs the tests and the same step-up load on both, compares responses (values, row counts, order) and returns a code-computed verdict: PROVEN, IMPROVED, NO REAL CHANGE, WORSE or BROKE SOMETHING. The rest is read from devbuddy.yml, so repoPath, endpoint and ref are enough. It compares with the open commit or, when the fix itself is open, the commit where it left the main branch, so there is no need to switch branches. The code map and the packages of each copy are made automatically. Background job; poll job_status. Needs an approval covering the endpoint and a folder without uncommitted changes.",
     {
       repoPath: z.string().describe("Absolute path to the app's repository"),
-      endpoint: z.string().describe('The page to prove, like "POST /checkout"'),
+      endpoint: z.string().describe('The page to prove, like "POST /checkout" or "GET /orders/{id}"; the id comes from samples in devbuddy.yml'),
       ref: z.string().describe("Branch or commit with the fix, like fix/batch-query"),
       base: z.string().optional().describe("Branch or commit to compare with; only needed when the default is not the version you want"),
       configPath: z.string().default("devbuddy.yml").describe("DevBuddy config, relative to repoPath"),
@@ -186,7 +184,7 @@ export function registerPerfTools(
     },
     async (input) => {
       const jar = jarFinder();
-      if (!jar) return text(NO_JAR, true);
+      if (!jar) return text(noJar(), true);
       let cfg: AppConfig | null = null;
       try {
         cfg = readAppConfig(path.resolve(input.repoPath, input.configPath));
@@ -195,7 +193,7 @@ export function registerPerfTools(
       }
       // The app may live in a sub folder of the repo; the copies are of the whole repo.
       const sub = cfg ? path.relative(path.resolve(input.repoPath), cfg.appDir).replace(/\\/g, "/") : "";
-      const page = normalizePage(input.endpoint);
+      let page = normalizePage(input.endpoint);
       const baseUrl = input.baseUrl ?? cfg!.baseUrl;
       if (!/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/.test(baseUrl)) {
         return text("baseUrl must be on this machine (localhost / 127.0.0.1); DevBuddy only sends load to loopback.", true);
@@ -212,6 +210,12 @@ export function registerPerfTools(
         bodyFile = path.join(ensurePerfDir(input.repoPath, "bodies"), `${Date.now()}.json`);
         fs.writeFileSync(bodyFile, input.body, "utf-8");
       }
+      // DevBuddy proves one real address, so an id comes from the config, as in diagnose.
+      if (page.includes("{")) {
+        const address = sampleAddress({ samples: cfg?.samples ?? {} }, page);
+        if (!address) return text(`${page} needs an id that exists. Put it under pages in devbuddy.yml, like samples: {id: "7"}, or give the endpoint with the id in it.`, true);
+        page = `${page.slice(0, page.indexOf(" "))} ${address}`;
+      }
       let args: string[];
       let prepare: string[] | undefined;
       let before: ReturnType<typeof proofBase>;
@@ -220,7 +224,6 @@ export function registerPerfTools(
         const dirty = input.graph ? null : uncommitted(input.repoPath);
         if (dirty) return text(dirty, true);
         const runner = input.graph ? null : locateRunnerJar(jar);
-        if (!input.graph && !runner) return text(NO_JAR.replace("devbuddy-agent.jar", "devbuddy-agent.jar (and DEVBUDDY_RUNNER_JAR)"), true);
         const graph = input.graph ?? graphFile(input.repoPath);
         prepare = runner ? scanArgs(runner, path.resolve(input.repoPath), page, graph) : undefined;
         args = proveArgs(jar, {

@@ -3,6 +3,7 @@ import fs from "node:fs";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { locateJar, noJar, realJava } from "@ctx-compile/mcp-server/devbuddy";
 
 /**
  * Runs DevBuddy's own live dashboard (`devbuddy-agent ui`, no API key needed) and shows it inside the
@@ -33,26 +34,6 @@ export const HIDE_CHAT_CSS = `
  * whatever the page sends with the real one, so a placeholder is enough.
  */
 const TOKEN_PLACEHOLDER_JS = `try{sessionStorage.setItem("devbuddy-token","via-ctx-proxy")}catch(e){}`;
-
-export function locateDevBuddyJar(env: NodeJS.ProcessEnv = process.env): string | null {
-  const here = path.dirname(fileURLToPath(import.meta.url));
-  const candidates = [
-    env.DEVBUDDY_JAR,
-    // packages/router/dist -> repo root -> ../devbuddy
-    path.resolve(here, "../../../../devbuddy/agent/target/devbuddy-agent.jar"),
-    path.resolve(process.cwd(), "../devbuddy/agent/target/devbuddy-agent.jar"),
-    // CTXbuddy as a folder inside the DevBuddy repo
-    path.resolve(here, "../../../../agent/target/devbuddy-agent.jar"),
-  ].filter((c): c is string => !!c && c.trim() !== "");
-  for (const c of candidates) {
-    try {
-      if (fs.statSync(c).isFile()) return c;
-    } catch {
-      /* next */
-    }
-  }
-  return null;
-}
 
 /** Same rule as the MCP bridge: DevBuddy hides *KEY* variables from git but keeps GIT_CONFIG_COUNT. */
 function devbuddyEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
@@ -135,7 +116,7 @@ export class DevBuddyBridge {
   }
 
   status(): DevBuddyStatus {
-    const jar = (this.opts.jar ?? locateDevBuddyJar)();
+    const jar = (this.opts.jar ?? (() => locateJar()))();
     return {
       state: this.state,
       jarFound: !!jar,
@@ -156,17 +137,17 @@ export class DevBuddyBridge {
   }
 
   private async doStart(): Promise<DevBuddyStatus> {
-    const jar = (this.opts.jar ?? locateDevBuddyJar)();
+    const jar = (this.opts.jar ?? (() => locateJar()))();
     if (!jar) {
       this.state = "failed";
-      this.note =
-        "DevBuddy is not built. Build it next to CTXbuddy (../devbuddy: runner/mvnw -f runner/pom.xml install, then agent/mvnw -f agent/pom.xml package) or set DEVBUDDY_JAR.";
+      this.note = noJar();
       return this.status();
     }
     this.state = "starting";
     this.note = undefined;
     this.lines = [];
-    const child = spawn(this.opts.javaCmd ?? process.env.DEVBUDDY_JAVA ?? "java",
+    // Stopping the small launcher that Windows has on its PATH would leave DevBuddy itself running.
+    const child = spawn(realJava(this.opts.javaCmd ?? process.env.DEVBUDDY_JAVA ?? "java"),
       [...(this.opts.launchArgs ? this.opts.launchArgs(jar) : ["-jar", jar]), "ui", "--no-browser", "--port", String(this.uiPort)], {
         env: devbuddyEnv(process.env),
         stdio: ["ignore", "pipe", "pipe"],

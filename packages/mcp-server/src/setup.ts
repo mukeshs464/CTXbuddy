@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -6,9 +7,10 @@ import { isDeepStrictEqual } from "node:util";
 import { hasBash } from "./runCommand.js";
 import { ContextCompiler } from "@ctx-compile/compiler";
 import { RUNGS, type StepTier } from "@ctx-compile/compiler/steps";
+import { SKILL } from "./checkAppText.js";
 import { resolveMcpServerDistPath } from "./init.js";
 import { configText, detectProject } from "./projectConfig.js";
-import { PLUGIN, RULES, RULES_START } from "./rules.js";
+import { IS_PLUGIN, PLUGIN, RULES, RULES_START } from "./rules.js";
 import { recentUsage } from "./usage.js";
 
 const START = RULES_START;
@@ -196,7 +198,19 @@ function isOurs(group: HookGroup): boolean {
   );
 }
 
-function mergeHooks(settings: Record<string, unknown>, hookPath: string): Record<string, unknown> {
+/** For "check my app": the hook also keeps Claude's file tools off DevBuddy's check files. */
+export const CHECK_HOOKS = "Bash|PowerShell|Write|Edit|MultiEdit|NotebookEdit";
+
+/** What Claude Code itself can keep Claude from reading. Its file tools obey in every mode; not every terminal command does. */
+export const SECRETS = [".env", ".env.local", ".env.*.local", ".env.production", ".env.development", "*.pem", "*.key", "*.p12", "id_rsa", "*.sqlite", "*.sqlite3", "*.db"].map(
+  (f) => `Read(**/${f})`
+);
+
+/** Switched on before, also by an earlier version. */
+const checksApp = (settings: Record<string, unknown>): boolean =>
+  ((settings.hooks as Record<string, HookGroup[]> | undefined)?.PreToolUse ?? []).some((g) => isOurs(g) && /NotebookEdit|__check_app/.test(g.matcher ?? ""));
+
+function mergeHooks(settings: Record<string, unknown>, hookPath: string, checkApp: boolean): Record<string, unknown> {
   const hooks = { ...((settings.hooks as Record<string, HookGroup[]>) ?? {}) };
   const add = (event: string, matcher?: string) => {
     hooks[event] = [
@@ -208,7 +222,7 @@ function mergeHooks(settings: Record<string, unknown>, hookPath: string): Record
     ];
   };
   add("UserPromptSubmit");
-  add("PreToolUse", "Bash|PowerShell");
+  add("PreToolUse", checkApp ? CHECK_HOOKS : "Bash|PowerShell");
   add("PostToolUse", "Bash|PowerShell|Read|Grep|Glob|mcp__.*");
   add("SessionStart", "compact|clear");
   return { ...settings, hooks };
@@ -267,7 +281,9 @@ export async function runSetup(
       next: (old: string | null) => (old && !old.includes(AGENT_MARK) ? null : agentFile(a)),
     })),
   ];
-  if (options.panel !== false) {
+  // The plugin brings all of this itself; what is left is the file that describes the app.
+  if (IS_PLUGIN) files.length = 0;
+  if (options.panel !== false && !IS_PLUGIN) {
     for (const name of PANEL_FILES) {
       const text = await fs.readFile(path.join(PANEL_DIR, name), "utf-8");
       files.push({ file: `.claude/skills/ctx-panel/${name}`, next: () => text });
@@ -275,15 +291,15 @@ export async function runSetup(
   }
   // A status line of the user's own in one of these files would be hidden by ours, which then goes.
   const settingsIn = (dir: string) => path.join(dir, ".claude", "settings.json");
-  const withStatusLine = options.statusLine !== false && !(await hasStatusLine([settingsIn(root), settingsIn(options.home ?? os.homedir())]));
+  const withStatusLine = options.statusLine !== false && !IS_PLUGIN && !(await hasStatusLine([settingsIn(root), settingsIn(options.home ?? os.homedir())]));
   // Local settings, because these paths only exist on this computer.
   const local = ".claude/settings.local.json";
-  files.push({
+  if (!IS_PLUGIN) files.push({
     file: local,
     next: (old) => {
       const before = parseObject(local, old);
       let settings = before;
-      if (options.hooks !== false) settings = mergeHooks(settings, mcpServer.replace(/index\.js$/, "hook.js"));
+      if (options.hooks !== false) settings = mergeHooks(settings, mcpServer.replace(/index\.js$/, "hook.js"), checksApp(before)); // once on, it stays
       settings = mergeStatusLine(settings, withStatusLine ? mcpServer.replace(/index\.js$/, "cli.js") : null);
       // Not even a new layout for a file without a change.
       if (isDeepStrictEqual(settings, before)) return old ?? undefined;
@@ -323,5 +339,53 @@ export async function runSetup(
   }
   // The status line has little time for old logs, so read them now.
   if (withStatusLine && !options.dryRun) await recentUsage({ home: options.home }).catch(() => undefined);
+  return changes;
+}
+
+/**
+ * Only what "check my app" needs: the server, the skill, the hook and the blocks on secret files. New files are left out of
+ * git on this computer, because DevBuddy copies only a project without uncommitted changes.
+ */
+export async function runCheckAppSetup(repo: string): Promise<SetupChange[]> {
+  const root = path.resolve(repo);
+  const exclude = spawnSync("git", ["rev-parse", "--git-path", "info/exclude"], { cwd: root, encoding: "utf-8", windowsHide: true });
+  if (exclude.status !== 0) throw new Error(`${root} is not a git repository`);
+  const mcpServer = resolveMcpServerDistPath();
+  const local = ".claude/settings.local.json";
+  const skill = ".claude/skills/check-my-app/SKILL.md";
+  const old: Record<string, string | null> = {};
+  for (const f of [".mcp.json", local, skill]) old[f] = await readText(path.join(root, f));
+  const mcp = parseObject(".mcp.json", old[".mcp.json"]);
+  const before = parseObject(local, old[local]);
+  const permissions = (before.permissions as Record<string, unknown>) ?? {};
+  const deny = (permissions.deny as string[]) ?? [];
+  const json = (v: unknown) => `${JSON.stringify(v, null, 2)}\n`;
+  const mcpServers = { ...((mcp.mcpServers as Record<string, unknown>) ?? {}), "ctx-compile": { command: "node", args: [mcpServer] } };
+  const withDeny = { ...before, permissions: { ...permissions, deny: [...deny, ...SECRETS.filter((s) => !deny.includes(s))] } };
+  // The plugin has the server, the skill and the hook, so only the blocks on secret files are left.
+  const next: Record<string, string | null> = IS_PLUGIN
+    ? { [local]: json(withDeny) }
+    : {
+        ".mcp.json": json({ ...mcp, mcpServers }),
+        [local]: json(mergeHooks(withDeny, mcpServer.replace(/index\.js$/, "hook.js"), true)),
+        [skill]: old[skill] && !old[skill]!.includes(AGENT_MARK) ? null : SKILL,
+      };
+  const changes: SetupChange[] = [];
+  for (const [file, text] of Object.entries(next)) {
+    if (text === null) changes.push({ file, action: "kept (yours)" });
+    else if (text === old[file]) changes.push({ file, action: "unchanged" });
+    else {
+      await fs.mkdir(path.dirname(path.join(root, file)), { recursive: true });
+      await fs.writeFile(path.join(root, file), text, "utf-8");
+      changes.push({ file, action: old[file] === null ? "created" : "updated" });
+    }
+  }
+  const list = path.resolve(root, exclude.stdout.trim());
+  const lines = (await readText(list)) ?? "";
+  const missing = Object.keys(next).map((f) => `/${f}`).filter((f) => !lines.split(/\r?\n/).includes(f));
+  if (missing.length) {
+    await fs.mkdir(path.dirname(list), { recursive: true });
+    await fs.writeFile(list, `${lines}${lines && !lines.endsWith("\n") ? "\n" : ""}${missing.join("\n")}\n`, "utf-8");
+  }
   return changes;
 }

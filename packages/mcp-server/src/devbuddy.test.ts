@@ -273,4 +273,23 @@ describe("perf MCP tools", () => {
       assert.match(r3.content[0].text, /"jobId"/);
     });
   });
+
+  it("prove_fix fills an id in from the config, because DevBuddy proves one real address", async () => {
+    await withTempDir(async (dir) => {
+      const java = fakeSpawn(0, []);
+      const server = new McpServer({ name: "t", version: "0" });
+      registerPerfTools(server, new JobManager(java.fn), () => "/j.jar");
+      const tool = (server as any)._registeredTools["prove_fix"];
+      const prove = async () => (await tool.handler({ repoPath: dir, endpoint: "GET /orders/{id}", ref: "fix/a", graph: "g.rl", configPath: "devbuddy.yml" }, {})).content[0].text;
+      await writeApproval(dir, ["GET /orders/{id}"], 1);
+      const config = "target: {port: 3000}\nstart: {command: node app.js}\n";
+      await fs.writeFile(path.join(dir, "devbuddy.yml"), config);
+      assert.match(await prove(), /needs an id that exists.*samples/);
+      assert.equal(java.calls.length, 0);
+      await fs.writeFile(path.join(dir, "devbuddy.yml"), `${config}pages: {samples: {id: "7"}}\n`);
+      assert.match(await prove(), /"jobId"/);
+      assert.ok(java.calls[0].includes("GET /orders/7"), java.calls[0].join(" "));
+      assert.ok(!java.calls[0].join(" ").includes("{id}"));
+    });
+  });
 });

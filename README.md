@@ -106,7 +106,7 @@ Code tools: `compile_context`, `expand_symbols`, `file_outline`, `find_symbol`, 
 /plugin install ctxbuddy@ctxbuddy
 ```
 
-This is the simplest way: the MCP server, the helpers, the hooks and the card above the message box in one install, for all your projects, with nothing to build. It needs Node.js 20. The plugin is made from this repository with `npm run build:plugin` and lives in [`plugin/`](plugin/README.md). Trying it with others: [docs/TRY_CTXBUDDY.md](docs/TRY_CTXBUDDY.md). Other apps use the MCP server on its own, as above.
+This is the whole product in one install, for all your projects, with nothing to build: CTXbuddy with its helpers, hooks and the card above the message box, SafeBuddy, DevBuddy's tools and the dashboard (`/ctxbuddy:dashboard`). DevBuddy's program is fetched once, after your yes, with `/ctxbuddy:devbuddy` (119 MB, checked by its checksum, needs Java 21). It needs Node.js 20. The plugin is made from this repository with `npm run build:plugin` and lives in [`plugin/`](plugin/README.md). Trying it with others: [docs/TRY_CTXBUDDY.md](docs/TRY_CTXBUDDY.md). Other apps use the MCP server on its own, as above.
 
 #### Claude Code: set up one project from this repository
 ```bash
@@ -266,7 +266,7 @@ Opus 5.5 high | context 84k (42%) | chat $1.23 | 5h $8.40, 61% used, full about 
 Costs from Claude Code's logs use API list prices, like `report`; a `+` means that a model has no price. Each run reads only what was added to the logs since the run before, and `setup` reads the older ones ahead. A narrow window gets shorter parts first, then fewer. To choose and order the parts, add `--show model,context,today` to its command in `.claude/settings.local.json` (`setup` keeps it); `NO_COLOR` turns colours off. Claude Code documents the status line for its terminal app; the desktop app may not show it, but the dashboard has the same numbers.
 
 #### Performance tools
-`sustain`, `diagnose` and `prove_fix` run [DevBuddy](PRODUCT_CONTEXT.md) on this machine; its jars must be built in a `devbuddy` folder next to this one. They send load to the app, so a person must allow it first: `node packages/mcp-server/dist/cli.js approve --repo <project folder> --endpoint "*" --hours 2`.
+`sustain`, `diagnose` and `prove_fix` run [DevBuddy](PRODUCT_CONTEXT.md) on this machine. Get its program with `node packages/mcp-server/dist/cli.js devbuddy install`, or build it in a `devbuddy` folder next to this one; that build is used first here, and the plugin uses the fetched one first. A new DevBuddy version is packed with `node scripts/pack-devbuddy.mjs <jar> <commit> <folder>`, and the parts go to the branch `devbuddy-program`. They send load to the app, so a person must allow it first: `node packages/mcp-server/dist/cli.js approve --repo <project folder> --endpoint "*" --hours 2`.
 
 | Tool | What it does |
 |---|---|
@@ -275,7 +275,9 @@ Costs from Claude Code's logs use API list prices, like `report`; a `+` means th
 | `prove_fix` | Needs only the project, the endpoint and the branch with the fix, all committed. "Before" is the open commit; when the fix branch itself is open, it is the commit where that branch left `main`. It starts both versions in separate copies, compares load results, answers and tests, and code gives the verdict: `PROVEN`, `IMPROVED`, `NO REAL CHANGE`, `WORSE` or `BROKE SOMETHING`. |
 | `job_status` | Waits for a run and returns the result. |
 
-A page with an id, like `GET /orders/{id}`, needs one that exists: `samples: {id: "7"}` under `pages` in `devbuddy.yml`. Without it, `diagnose` says that the page was not traced.
+A page with an id, like `GET /orders/{id}`, needs one that exists: `samples: {id: "7"}` under `pages` in `devbuddy.yml`. Without it, `diagnose` says that the page was not traced, and `prove_fix` asks for it.
+
+**Check my app** looks for wrong data that appears only when two people act at the same moment, such as one seat sold twice. Claude reads the code and writes what people can do and what must stay true; DevBuddy tries it in a safe copy, and code decides. It works for Flask and Django apps with SQLite or PostgreSQL. The person says yes on a page in their browser; a hook stops Claude from starting a check itself or changing its files. What that does not cover is said by the tool itself. The plugin has it ready; for one project, `setup <project folder> --check-app` adds it, and with both it also blocks Claude from reading files with secrets.
 
 Whether these tools make Claude better at fixing slow pages than Claude alone is not measured yet. The test for it is ready: [benchmarks/claude-vs-devbuddy](benchmarks/claude-vs-devbuddy/README.md).
 

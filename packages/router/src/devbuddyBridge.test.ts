@@ -96,6 +96,6 @@ describe("DevBuddy bridge", () => {
   it("explains a missing jar instead of failing quietly", async () => {
     const st = await new DevBuddyBridge({ jar: () => null }).start();
     assert.equal(st.state, "failed");
-    assert.match(st.note ?? "", /not built/);
+    assert.match(st.note ?? "", /not on this computer yet/);
   });
 });

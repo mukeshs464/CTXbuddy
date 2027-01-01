@@ -1,4 +1,5 @@
 // packages/mcp-server/dist/setup.js
+import { spawnSync } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -7,9 +8,10 @@ import { isDeepStrictEqual } from "node:util";
 import { hasBash } from "./runCommand.js";
 import { ContextCompiler } from "../../compiler/dist/index.js";
 import { RUNGS } from "../../compiler/dist/stepRouter.js";
+import { SKILL } from "./checkAppText.js";
 import { resolveMcpServerDistPath } from "./init.js";
 import { configText, detectProject } from "./projectConfig.js";
-import { PLUGIN, RULES, RULES_START } from "./rules.js";
+import { IS_PLUGIN, PLUGIN, RULES, RULES_START } from "./rules.js";
 import { recentUsage } from "./usage.js";
 var START = RULES_START, END = "<!-- ctx-compile:end -->", AGENT_MARK = "<!-- written by ctx-compile setup -->", CLAUDE_MD_BLOCK = `${START}
 ${RULES}
@@ -125,7 +127,8 @@ ${CLAUDE_MD_BLOCK}
 function isOurs(group) {
   return !!group.hooks?.some((h) => Array.isArray(h.args) && h.args.some((a) => /mcp-server\/dist\/hook\.js$/.test(String(a))));
 }
-function mergeHooks(settings, hookPath) {
+var CHECK_HOOKS = "Bash|PowerShell|Write|Edit|MultiEdit|NotebookEdit", SECRETS = [".env", ".env.local", ".env.*.local", ".env.production", ".env.development", "*.pem", "*.key", "*.p12", "id_rsa", "*.sqlite", "*.sqlite3", "*.db"].map((f) => `Read(**/${f})`), checksApp = (settings) => (settings.hooks?.PreToolUse ?? []).some((g) => isOurs(g) && /NotebookEdit|__check_app/.test(g.matcher ?? ""));
+function mergeHooks(settings, hookPath, checkApp) {
   let hooks = { ...settings.hooks ?? {} }, add = (event, matcher) => {
     hooks[event] = [
       ...(hooks[event] ?? []).filter((g) => !isOurs(g)),
@@ -135,7 +138,7 @@ function mergeHooks(settings, hookPath) {
       }
     ];
   };
-  return add("UserPromptSubmit"), add("PreToolUse", "Bash|PowerShell"), add("PostToolUse", "Bash|PowerShell|Read|Grep|Glob|mcp__.*"), add("SessionStart", "compact|clear"), { ...settings, hooks };
+  return add("UserPromptSubmit"), add("PreToolUse", checkApp ? CHECK_HOOKS : "Bash|PowerShell"), add("PostToolUse", "Bash|PowerShell|Read|Grep|Glob|mcp__.*"), add("SessionStart", "compact|clear"), { ...settings, hooks };
 }
 var OUR_STATUS_LINE = /mcp-server\/dist\/cli\.js"? statusline\b(.*)$/, isOurStatusLine = (command) => OUR_STATUS_LINE.test(String(command));
 function mergeStatusLine(settings, cliPath) {
@@ -174,17 +177,17 @@ async function runSetup(repo, options = {}) {
       next: (old) => old && !old.includes(AGENT_MARK) ? null : agentFile(a)
     }))
   ];
-  if (options.panel !== !1)
+  if (IS_PLUGIN && (files.length = 0), options.panel !== !1 && !IS_PLUGIN)
     for (let name of PANEL_FILES) {
       let text = await fs.readFile(path.join(PANEL_DIR, name), "utf-8");
       files.push({ file: `.claude/skills/ctx-panel/${name}`, next: () => text });
     }
-  let settingsIn = (dir) => path.join(dir, ".claude", "settings.json"), withStatusLine = options.statusLine !== !1 && !await hasStatusLine([settingsIn(root), settingsIn(options.home ?? os.homedir())]), local = ".claude/settings.local.json";
-  files.push({
+  let settingsIn = (dir) => path.join(dir, ".claude", "settings.json"), withStatusLine = options.statusLine !== !1 && !IS_PLUGIN && !await hasStatusLine([settingsIn(root), settingsIn(options.home ?? os.homedir())]), local = ".claude/settings.local.json";
+  IS_PLUGIN || files.push({
     file: local,
     next: (old) => {
       let before = parseObject(local, old), settings = before;
-      return options.hooks !== !1 && (settings = mergeHooks(settings, mcpServer.replace(/index\.js$/, "hook.js"))), settings = mergeStatusLine(settings, withStatusLine ? mcpServer.replace(/index\.js$/, "cli.js") : null), isDeepStrictEqual(settings, before) ? old ?? void 0 : `${JSON.stringify(settings, null, 2)}
+      return options.hooks !== !1 && (settings = mergeHooks(settings, mcpServer.replace(/index\.js$/, "hook.js"), checksApp(before))), settings = mergeStatusLine(settings, withStatusLine ? mcpServer.replace(/index\.js$/, "cli.js") : null), isDeepStrictEqual(settings, before) ? old ?? void 0 : `${JSON.stringify(settings, null, 2)}
 `;
     }
   });
@@ -212,8 +215,33 @@ async function runSetup(repo, options = {}) {
   return withStatusLine && !options.dryRun && await recentUsage({ home: options.home }).catch(() => {
   }), changes;
 }
+async function runCheckAppSetup(repo) {
+  let root = path.resolve(repo), exclude = spawnSync("git", ["rev-parse", "--git-path", "info/exclude"], { cwd: root, encoding: "utf-8", windowsHide: !0 });
+  if (exclude.status !== 0)
+    throw new Error(`${root} is not a git repository`);
+  let mcpServer = resolveMcpServerDistPath(), local = ".claude/settings.local.json", skill = ".claude/skills/check-my-app/SKILL.md", old = {};
+  for (let f of [".mcp.json", local, skill])
+    old[f] = await readText(path.join(root, f));
+  let mcp = parseObject(".mcp.json", old[".mcp.json"]), before = parseObject(local, old[local]), permissions = before.permissions ?? {}, deny = permissions.deny ?? [], json = (v) => `${JSON.stringify(v, null, 2)}
+`, mcpServers = { ...mcp.mcpServers ?? {}, "ctx-compile": { command: "node", args: [mcpServer] } }, withDeny = { ...before, permissions: { ...permissions, deny: [...deny, ...SECRETS.filter((s) => !deny.includes(s))] } }, next = IS_PLUGIN ? { [local]: json(withDeny) } : {
+    ".mcp.json": json({ ...mcp, mcpServers }),
+    [local]: json(mergeHooks(withDeny, mcpServer.replace(/index\.js$/, "hook.js"), !0)),
+    [skill]: old[skill] && !old[skill].includes(AGENT_MARK) ? null : SKILL
+  }, changes = [];
+  for (let [file, text] of Object.entries(next))
+    text === null ? changes.push({ file, action: "kept (yours)" }) : text === old[file] ? changes.push({ file, action: "unchanged" }) : (await fs.mkdir(path.dirname(path.join(root, file)), { recursive: !0 }), await fs.writeFile(path.join(root, file), text, "utf-8"), changes.push({ file, action: old[file] === null ? "created" : "updated" }));
+  let list = path.resolve(root, exclude.stdout.trim()), lines = await readText(list) ?? "", missing = Object.keys(next).map((f) => `/${f}`).filter((f) => !lines.split(/\r?\n/).includes(f));
+  return missing.length && (await fs.mkdir(path.dirname(list), { recursive: !0 }), await fs.writeFile(list, `${lines}${lines && !lines.endsWith(`
+`) ? `
+` : ""}${missing.join(`
+`)}
+`, "utf-8")), changes;
+}
 export {
+  CHECK_HOOKS,
+  SECRETS,
   isOurStatusLine,
   pluginAgents,
+  runCheckAppSetup,
   runSetup
 };

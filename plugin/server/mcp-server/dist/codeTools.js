@@ -1,5 +1,7 @@
 // packages/mcp-server/dist/codeTools.js
 import path from "node:path";
+import { keptFile } from "./askPerson.js";
+import { STARTS_CHECK } from "./hookLogic.js";
 import { agentName } from "./rules.js";
 import { changeCode, routeStep } from "../../compiler/dist/index.js";
 import { z } from "../../vendor/zod.js";
@@ -96,6 +98,10 @@ ${lines.join(`
     let root = path.resolve(repoPath2), folder = path.resolve(root, testFolder ?? ".");
     if (path.relative(root, folder).startsWith("..") || path.isAbsolute(path.relative(root, folder)))
       return text("testFolder is outside the repository; nothing was written", !0);
+    if (test && STARTS_CHECK.test(test))
+      return text("A check of the app needs a yes on DevBuddy's page; use the check_app tools. Nothing was written.", !0);
+    if (edits.some((e) => e.filePath && keptFile(path.resolve(root, e.filePath))))
+      return text("This file belongs to DevBuddy's question to the person. Nothing was written.", !0);
     let result = await changeCode(compiler, root, edits);
     if (!result.ok)
       return text(result.error, !0);

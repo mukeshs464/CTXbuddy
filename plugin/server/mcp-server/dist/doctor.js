@@ -1,5 +1,4 @@
 // packages/mcp-server/dist/doctor.js
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
@@ -7,11 +6,13 @@ import path from "node:path";
 import { hasDiskIndex } from "../../compiler/dist/index.js";
 import { readAppConfig } from "./appConfig.js";
 import { installCommand } from "./appRun.js";
-import { checkApproval, cliCommand, locateJar, locateRunnerJar } from "./devbuddy.js";
+import { checkApproval, cliCommand, locateJar, noJar } from "./devbuddy.js";
+import { javaVersion } from "./devbuddyInstall.js";
 import { filterFiles } from "./filters.js";
 import { checkFilters } from "./filtersCommand.js";
 import { resolveMcpServerDistPath } from "./init.js";
 import { uncommitted } from "./perfTools.js";
+import { IS_PLUGIN } from "./rules.js";
 import { isOurStatusLine } from "./setup.js";
 function json(file) {
   try {
@@ -28,13 +29,13 @@ function portFree(port) {
 }
 async function runDoctor(repo, options = {}) {
   let root = path.resolve(repo), at = (...p) => path.join(root, ...p), checks = [], add = (name, ok, detail, fix, state = "fail") => checks.push({ name, state: ok ? "ok" : state, detail, ...ok || !fix ? {} : { fix } }), setup = cliCommand(`setup "${root}"`), [major, minor] = process.versions.node.split(".").map(Number);
-  add("Node", major > 20 || major === 20 && minor >= 6, `version ${process.versions.node}`, "Install Node 20.6 or newer.");
+  add("Node", major > 20 || major === 20 && minor >= 6, `version ${process.versions.node}`, "Install Node 20.6 or newer."), IS_PLUGIN && add("Plugin", !0, "the server, hooks and helpers come with it");
   let server = json(at(".mcp.json"))?.mcpServers?.["ctx-compile"]?.args?.[0], ours = resolveMcpServerDistPath();
-  add("MCP server", typeof server == "string" && fs.existsSync(server), typeof server != "string" ? "not in .mcp.json" : fs.existsSync(server) ? server : `${server} does not exist`, setup), fs.existsSync(ours) || add("Build", !1, `${ours} does not exist`, "npm run build (in the CTXbuddy folder)");
+  IS_PLUGIN || add("MCP server", typeof server == "string" && fs.existsSync(server), typeof server != "string" ? "not in .mcp.json" : fs.existsSync(server) ? server : `${server} does not exist`, setup), fs.existsSync(ours) || add("Build", !1, `${ours} does not exist`, "npm run build (in the CTXbuddy folder)");
   let local = json(at(".claude", "settings.local.json")), hooks = local?.hooks ?? {}, have = ["UserPromptSubmit", "PreToolUse", "PostToolUse", "SessionStart"].filter((e) => JSON.stringify(hooks[e] ?? "").includes("mcp-server/dist/hook.js"));
-  add("Hooks", have.length === 4, have.length === 4 ? "installed" : `${have.length} of 4 installed; run setup again`, setup, "warn");
+  IS_PLUGIN || add("Hooks", have.length === 4, have.length === 4 ? "installed" : `${have.length} of 4 installed; run setup again`, setup, "warn");
   let settings = [local, json(at(".claude", "settings.json")), json(path.join(options.home ?? os.homedir(), ".claude", "settings.json"))], line = settings.map((s) => s?.statusLine?.command).find(Boolean);
-  add("Status line", !!line, line ? isOurStatusLine(line) ? "installed (for Claude Code in a terminal)" : "your own" : "none", setup, "warn"), settings.map((s) => s?.disableAllHooks).find((v) => v !== void 0) && add("Hooks allowed", !1, '"disableAllHooks" is set, so hooks and the status line are off', "Remove it from Claude Code's settings.json.", "warn");
+  IS_PLUGIN || add("Status line", !!line, line ? isOurStatusLine(line) ? "installed (for Claude Code in a terminal)" : "your own" : "none", setup, "warn"), settings.map((s) => s?.disableAllHooks).find((v) => v !== void 0) && add("Hooks allowed", !1, '"disableAllHooks" is set, so hooks and the status line are off', "Remove it from Claude Code's settings.json.", "warn");
   let filters = filterFiles(root);
   if (filters.length > 0) {
     let files = filters.map((f) => f.file).join(", ");
@@ -42,13 +43,13 @@ async function runDoctor(repo, options = {}) {
   }
   let indexed = await hasDiskIndex(root);
   add("Code index", indexed, indexed ? "ready" : "not made yet", "It is made by the first compile_context call.", "warn");
-  let java = spawnSync(process.env.DEVBUDDY_JAVA || "java", ["-version"], { encoding: "utf-8", windowsHide: !0 }), javaVersion = Number(/version "(\d+)/.exec(`${java.stderr}${java.stdout}`)?.[1] ?? 0);
-  add("Java", javaVersion >= 21, javaVersion ? `version ${javaVersion}` : "not found", "Install Java 21 or newer (needed for diagnose and prove_fix).");
-  let jar = locateJar(), built = !!(jar && locateRunnerJar(jar));
-  add("DevBuddy", built, built ? String(jar) : jar ? "devbuddy-runner.jar is missing" : "not built", "In the devbuddy folder: runner/mvnw -f runner/pom.xml install, then agent/mvnw -f agent/pom.xml package. Or set DEVBUDDY_JAR.");
+  let java = javaVersion();
+  add("Java", java >= 21, java ? `version ${java}` : "not found", 'Install Java 21 or newer (DevBuddy needs it: diagnose, prove_fix, sustain and "check my app").', IS_PLUGIN ? "warn" : "fail");
+  let jar = locateJar();
+  add("DevBuddy", jar !== null, jar ?? "not on this computer", noJar(), IS_PLUGIN ? "warn" : "fail");
   let file = at("devbuddy.yml");
   if (!fs.existsSync(file))
-    add("devbuddy.yml", !1, "missing", setup);
+    add("devbuddy.yml", !1, "missing; only the speed tests need it", setup, IS_PLUGIN ? "warn" : "fail");
   else
     try {
       let cfg = readAppConfig(file), start = cfg.command ?? cfg.jar;

@@ -143,6 +143,7 @@ async function handleSetupCommand(argv: string[]): Promise<void> {
   let statusLine = true;
   let panel = true;
   let slim: "ask" | "yes" | "no" = "ask";
+  let checkApp = false;
   for (const a of argv) {
     if (a === "--dry-run") dryRun = true;
     else if (a === "--no-hooks") hooks = false;
@@ -150,18 +151,21 @@ async function handleSetupCommand(argv: string[]): Promise<void> {
     else if (a === "--no-panel") panel = false;
     else if (a === "--slim") slim = "yes";
     else if (a === "--no-slim") slim = "no";
+    else if (a === "--check-app") checkApp = true;
     else if (!a.startsWith("-")) repo = a;
     else throw new Error(`setup: unexpected argument ${a}`);
   }
-  const { runSetup } = await import("./setup.js");
-  const changes = await runSetup(repo, { dryRun, hooks, statusLine, panel });
+  if (checkApp && argv.some((a) => a.startsWith("-") && a !== "--check-app")) throw new Error("setup: --check-app stands alone");
+  const { runCheckAppSetup, runSetup } = await import("./setup.js");
+  const changes = checkApp ? await runCheckAppSetup(repo) : await runSetup(repo, { dryRun, hooks, statusLine, panel });
   console.log(`[ctx-compile setup] ${path.resolve(repo)}${dryRun ? " (dry run, nothing written)" : ""}`);
   for (const c of changes) {
     console.log(`  ${c.file}: ${c.action}`);
     for (const n of c.notes ?? []) console.log(`    check: ${n}`);
   }
-  console.log("Open a new Claude Code chat in this folder and approve the ctx-compile server when asked.");
-  if (slim !== "no") await offerSlim(path.resolve(repo), slim === "yes" && !dryRun, dryRun);
+  const { IS_PLUGIN } = await import("./rules.js");
+  if (!IS_PLUGIN) console.log("Open a new Claude Code chat in this folder and approve the ctx-compile server when asked.");
+  if (slim !== "no" && !checkApp && !(IS_PLUGIN && slim === "ask")) await offerSlim(path.resolve(repo), slim === "yes" && !dryRun, dryRun);
 }
 
 /** With fewer chats than this, "never used" says little. */
@@ -435,6 +439,13 @@ async function main(): Promise<void> {
     return;
   }
 
+  if (argv[0] === "devbuddy") {
+    const { devbuddyCommand } = await import("./devbuddyInstall.js");
+    const { cliCommand, locateJar } = await import("./devbuddy.js");
+    process.exitCode = await devbuddyCommand(argv.slice(1), locateJar(), cliCommand("").trimEnd());
+    return;
+  }
+
   if (argv[0] === "team") {
     const { teamCommand } = await import("./team.js");
     await teamCommand(argv.slice(1));
@@ -482,7 +493,9 @@ async function main(): Promise<void> {
         "Usage:",
         '  ctx-compile --repo <path> --task "<coding task>" [--budget 4000] [--json]',
         "  ctx-compile setup [project folder] [--dry-run] [--no-hooks] [--no-statusline] [--no-panel] [--slim | --no-slim]",
+        "  ctx-compile setup [project folder] --check-app       (only what \"check my app\" needs)",
         "  ctx-compile doctor [project folder]",
+        "  ctx-compile devbuddy [install]                        (fetch DevBuddy's program, once)",
         "  ctx-compile dashboard [project folder] [--no-open]",
         "  ctx-compile report [--repo <path>] [--days 7] [--by day|week|month|window] [--json]",
         "  ctx-compile audit [project folder] [--days 30] [--json]",

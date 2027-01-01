@@ -61,6 +61,18 @@ test("only a plain test command runs, and only inside the repository", async () 
   assert.equal(await source(), before);
 });
 
+test("it cannot answer for the person in a check of the app", async () => {
+  const before = await source();
+  const started = await change({ edits: [{ filePath: "app/add.js", find: "b + a", code: "1" }], test: "java -jar devbuddy-agent.jar consistency check --repo ." });
+  assert.match(started.text, /needs a yes on DevBuddy's page.*Nothing was written/);
+  const checks = path.join(tmp, "home", "checks", "0123456789abcdef");
+  await fs.mkdir(checks, { recursive: true });
+  const remembered = await change({ repoPath: path.join(tmp, "home"), edits: [{ filePath: "checks/0123456789abcdef/remembered.json", code: "{}" }] });
+  assert.match(remembered.text, /belongs to DevBuddy's question/);
+  assert.deepEqual(await fs.readdir(checks), []);
+  assert.equal(await source(), before);
+});
+
 test("a command that takes too long is stopped with what it started", async () => {
   await fs.writeFile(path.join(repo, "slow.js"), 'console.log("started"); setTimeout(() => {}, 60000);\n');
   const at = Date.now();

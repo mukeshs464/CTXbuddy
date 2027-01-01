@@ -74,7 +74,7 @@ async function handleInitCommand(argv) {
   summary.ruleResult && (console.log(`  - agent rule: ${summary.ruleResult.action} -> ${summary.ruleResult.rulePath}`), console.log(`  - GEMINI.md: updated -> ${summary.ruleResult.geminiMdPath}`));
 }
 async function handleSetupCommand(argv) {
-  let repo = process.cwd(), dryRun = !1, hooks = !0, statusLine = !0, panel = !0, slim = "ask";
+  let repo = process.cwd(), dryRun = !1, hooks = !0, statusLine = !0, panel = !0, slim = "ask", checkApp = !1;
   for (let a of argv)
     if (a === "--dry-run")
       dryRun = !0;
@@ -88,18 +88,23 @@ async function handleSetupCommand(argv) {
       slim = "yes";
     else if (a === "--no-slim")
       slim = "no";
+    else if (a === "--check-app")
+      checkApp = !0;
     else if (!a.startsWith("-"))
       repo = a;
     else
       throw new Error(`setup: unexpected argument ${a}`);
-  let { runSetup } = await import("./setup.js"), changes = await runSetup(repo, { dryRun, hooks, statusLine, panel });
+  if (checkApp && argv.some((a) => a.startsWith("-") && a !== "--check-app"))
+    throw new Error("setup: --check-app stands alone");
+  let { runCheckAppSetup, runSetup } = await import("./setup.js"), changes = checkApp ? await runCheckAppSetup(repo) : await runSetup(repo, { dryRun, hooks, statusLine, panel });
   console.log(`[ctx-compile setup] ${path.resolve(repo)}${dryRun ? " (dry run, nothing written)" : ""}`);
   for (let c of changes) {
     console.log(`  ${c.file}: ${c.action}`);
     for (let n of c.notes ?? [])
       console.log(`    check: ${n}`);
   }
-  console.log("Open a new Claude Code chat in this folder and approve the ctx-compile server when asked."), slim !== "no" && await offerSlim(path.resolve(repo), slim === "yes" && !dryRun, dryRun);
+  let { IS_PLUGIN } = await import("./rules.js");
+  IS_PLUGIN || console.log("Open a new Claude Code chat in this folder and approve the ctx-compile server when asked."), slim !== "no" && !checkApp && !(IS_PLUGIN && slim === "ask") && await offerSlim(path.resolve(repo), slim === "yes" && !dryRun, dryRun);
 }
 var ENOUGH_CHATS = 3;
 async function offerSlim(root, yes, dryRun) {
@@ -332,6 +337,11 @@ async function main() {
     await handleReportCommand(argv.slice(1));
     return;
   }
+  if (argv[0] === "devbuddy") {
+    let { devbuddyCommand } = await import("./devbuddyInstall.js"), { cliCommand, locateJar } = await import("./devbuddy.js");
+    process.exitCode = await devbuddyCommand(argv.slice(1), locateJar(), cliCommand("").trimEnd());
+    return;
+  }
   if (argv[0] === "team") {
     let { teamCommand } = await import("./team.js");
     await teamCommand(argv.slice(1));
@@ -368,7 +378,9 @@ async function main() {
     "Usage:",
     '  ctx-compile --repo <path> --task "<coding task>" [--budget 4000] [--json]',
     "  ctx-compile setup [project folder] [--dry-run] [--no-hooks] [--no-statusline] [--no-panel] [--slim | --no-slim]",
+    '  ctx-compile setup [project folder] --check-app       (only what "check my app" needs)',
     "  ctx-compile doctor [project folder]",
+    "  ctx-compile devbuddy [install]                        (fetch DevBuddy's program, once)",
     "  ctx-compile dashboard [project folder] [--no-open]",
     "  ctx-compile report [--repo <path>] [--days 7] [--by day|week|month|window] [--json]",
     "  ctx-compile audit [project folder] [--days 30] [--json]",

@@ -684,5 +684,6 @@ ${outerNode.text}` : outerNode.text, signature = makeSignatureFromNode(sigNode, 
 }
 export {
   AstParser,
+  grammarDir,
   joinRoutePrefix
 };

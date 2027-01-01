@@ -4,14 +4,16 @@ import fs from "node:fs";
 import path from "node:path";
 import { CLI_PATH } from "./devbuddy.js";
 import { portFree } from "./doctor.js";
-var FIRST_PORT = 4100;
+import { IS_PLUGIN } from "./rules.js";
+import { storeDir } from "./store.js";
+var FIRST_PORT = 4100, SERVER = path.resolve(path.dirname(CLI_PATH), "..", "..");
 function openBrowser(url) {
   let [cmd, args] = process.platform === "win32" ? ["cmd", ["/c", "start", "", url]] : [process.platform === "darwin" ? "open" : "xdg-open", [url]];
   spawn(cmd, args, { stdio: "ignore", detached: !0 }).on("error", () => {
   }).unref();
 }
 async function runDashboard(repo, open = !0) {
-  let root = path.resolve(path.dirname(CLI_PATH), "..", "..", ".."), webApp = path.join(root, "apps", "web"), webDir = path.join(webApp, "dist"), server = path.join(root, "packages", "router", "dist", "cli.js"), npm = (args, cwd) => {
+  let root = path.resolve(path.dirname(CLI_PATH), "..", "..", ".."), webApp = path.join(root, "apps", "web"), webDir = IS_PLUGIN ? path.join(SERVER, "web") : path.join(webApp, "dist"), server = IS_PLUGIN ? path.join(SERVER, "router", "dist", "cli.js") : path.join(root, "packages", "router", "dist", "cli.js"), npm = (args, cwd) => {
     if (spawnSync(`npm ${args}`, { cwd, stdio: "inherit", shell: !0 }).status !== 0)
       throw new Error(`npm ${args} failed in ${cwd}`);
   };
@@ -20,8 +22,10 @@ async function runDashboard(repo, open = !0) {
   for (; !await portFree(port); )
     if (++port > FIRST_PORT + 20)
       throw new Error(`No free port from ${FIRST_PORT} to ${port}`);
-  let url = `http://127.0.0.1:${port}/#project`, child = spawn(process.execPath, [server], {
-    cwd: root,
+  let url = `http://127.0.0.1:${port}/#project`;
+  IS_PLUGIN && fs.mkdirSync(storeDir(), { recursive: !0 });
+  let child = spawn(process.execPath, [server], {
+    cwd: IS_PLUGIN ? storeDir() : root,
     stdio: ["ignore", "ignore", "inherit"],
     env: { ...process.env, PORT: String(port), HOST: "127.0.0.1", CTX_COMPILE_REPO: path.resolve(repo), CTX_WEB_DIR: webDir }
   }), ended = new Promise((resolve) => child.on("exit", (code) => resolve(code ?? 0)));
