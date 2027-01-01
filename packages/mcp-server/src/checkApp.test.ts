@@ -236,10 +236,12 @@ test("git's refusal of another user's folder is named as that, and DevBuddy's ow
   assert.match(changed(app)!, /my app/);
   for (const f of ["my app/.claude", "my app/.mcp.json", "my app/c.py", "CLAUDE.md", "devbuddy.yml"]) fs.rmSync(path.join(app, f), { recursive: true });
   process.env.GIT_TEST_ASSUME_DIFFERENT_OWNER = "1";
+  process.env.GIT_CONFIG_NOSYSTEM = "1"; // GitHub's Linux computers trust every folder there
   try {
     assert.match(changed(app)!, /another user of this computer owns it.*safe\.directory/);
   } finally {
     delete process.env.GIT_TEST_ASSUME_DIFFERENT_OWNER;
+    delete process.env.GIT_CONFIG_NOSYSTEM;
   }
   assert.match(changed(home)!, /not in a git repository/);
 });
@@ -264,7 +266,7 @@ test("Claude's file tools can't write the files of a check or what is normal", a
   const ask = async (tool_name: string, file: string, key = "file_path") =>
     (await handleHook({ hook_event_name: "PreToolUse", tool_name, cwd: app, tool_input: { [key]: file } }))?.hookSpecificOutput.permissionDecision;
   for (const tool of ["Write", "Edit", "MultiEdit"]) {
-    assert.equal(await ask(tool, path.join(store, "x", "..", "Checks", "a.yml")), process.platform === "win32" ? "deny" : undefined);
+    assert.equal(await ask(tool, path.join(store, "x", "..", "Checks", "a.yml")), "deny", "capital letters, on every system");
     assert.equal(await ask(tool, path.relative(app, path.join(store, "checks", "a.yml"))), "deny", "relative");
     assert.equal(await ask(tool, path.join(store, "checks", "check-try-1", "actions.yml")), "deny");
     assert.equal(await ask(tool, path.join(home, "data", "checks", "0123456789abcdef", "remembered.json")), "deny");
